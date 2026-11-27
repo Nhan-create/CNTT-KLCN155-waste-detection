@@ -118,6 +118,77 @@ def suppress_cluster_boxes(
     return [det for idx, det in enumerate(items) if idx not in drop_indices]
 
 
+def suppress_nested_same_class(
+    detections: Sequence[Detection],
+    *,
+    subpart_containment: float = 0.88,
+    subpart_gap: float = 0.08,
+    duplicate_containment: float = 0.60,
+    duplicate_iou: float = 0.38,
+    duplicate_gap: float = 0.15,
+) -> list[Detection]:
+    """Loại bỏ khung con cùng lớp (ví dụ nắp chai bên trong thân chai) và khung lặp lệch yếu hơn."""
+    ordered = sorted(detections, key=lambda d: (-d.confidence, d.class_index))
+    kept: list[Detection] = []
+    for cand in ordered:
+        duplicate = False
+        for other in kept:
+            if other.class_index != cand.class_index:
+                continue
+            cont = box_containment(cand.box, other.box)
+            gap = other.confidence - cand.confidence
+            if cont >= subpart_containment and gap >= subpart_gap:
+                duplicate = True
+                break
+            if (
+                cont >= duplicate_containment
+                and box_iou(cand.box, other.box) >= duplicate_iou
+                and gap >= duplicate_gap
+            ):
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(cand)
+    return kept
+
+
+def _snap_boxes_to_reference(
+    fused_rows: list[Detection],
+    reference_result: DetectionResult,
+    *,
+    width: int,
+    height: int,
+    iou_match: float = 0.50,
+    alpha: float = 0.65,
+) -> list[Detection]:
+    """Kéo biên khung hợp nhất về phía mô hình độ phân giải cao để tránh khung 320px làm lệch cạnh."""
+    snapped: list[Detection] = []
+    for det in fused_rows:
+        best_iou = 0.0
+        best_box: BoundingBox | None = None
+        for ref in reference_result.detections:
+            if ref.class_index != det.class_index:
+                continue
+            ov = box_iou(det.box, ref.box)
+            if ov > best_iou:
+                best_iou = ov
+                best_box = ref.box
+        if best_box is not None and best_iou >= iou_match:
+            blended = BoundingBox(
+                alpha * best_box.x1 + (1.0 - alpha) * det.box.x1,
+                alpha * best_box.y1 + (1.0 - alpha) * det.box.y1,
+                alpha * best_box.x2 + (1.0 - alpha) * det.box.x2,
+                alpha * best_box.y2 + (1.0 - alpha) * det.box.y2,
+            ).clip(width, height)
+            if blended is not None:
+                snapped.append(
+                    Detection(det.class_index, det.class_id, det.confidence, blended)
+                )
+                continue
+        snapped.append(det)
+    return snapped
+
+
 def fuse_detections(
     results: Sequence[DetectionResult],
     *,
@@ -129,6 +200,8 @@ def fuse_detections(
     max_detections: int = 100,
     cross_class_iou_threshold: float | None = 0.72,
     suppress_clusters: bool = True,
+    coord_reference_index: int | None = None,
+    coord_snap_alpha: float = 0.65,
 ) -> DetectionResult:
     """Hợp nhất các khung dự đoán từ nhiều mô hình bằng Weighted Boxes Fusion (WBF)."""
     if not results or len(results) != len(weights):
@@ -208,6 +281,18 @@ def fuse_detections(
         )
 
     fused_rows.sort(key=lambda d: -d.confidence)
+    if (
+        coord_reference_index is not None
+        and 0 <= coord_reference_index < len(results)
+        and 0.0 < coord_snap_alpha <= 1.0
+    ):
+        fused_rows = _snap_boxes_to_reference(
+            fused_rows,
+            results[coord_reference_index],
+            width=width,
+            height=height,
+            alpha=coord_snap_alpha,
+        )
     if cross_class_iou_threshold is not None:
         fused_rows = suppress_coincident_cross_class(
             fused_rows,
@@ -216,6 +301,8 @@ def fuse_detections(
         )
     if suppress_clusters:
         fused_rows = suppress_cluster_boxes(fused_rows)
+    if output_threshold >= 0.15:
+        fused_rows = suppress_nested_same_class(fused_rows)
     fused = tuple(fused_rows[:max_detections])
     elapsed = (time.perf_counter() - started) * 1000
     if all(result.inference_ms is not None for result in results):

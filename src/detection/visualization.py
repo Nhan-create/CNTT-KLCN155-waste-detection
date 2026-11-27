@@ -97,19 +97,24 @@ def _rgb_color(class_id: str | int) -> tuple[int, int, int]:
     return tuple(int(value[index : index + 2], 16) for index in (0, 2, 4))
 
 
+def _rects_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
+    return not (a[2] <= b[0] or a[0] >= b[2] or a[3] <= b[1] or a[1] >= b[3])
+
+
 def draw_detections(
     image: Image.Image, result: DetectionResult, style: str = "box"
 ) -> Image.Image:
     """Return a copy with readable annotations for every detection.
 
-    Draws sharp, rectangular bounding boxes and clear Vietnamese label tags.
+    Draws sharp, rectangular bounding boxes and non-overlapping Vietnamese label tags.
     Does not draw obscuring contour masks over objects.
     """
     canvas = ImageOps.exif_transpose(image).convert("RGB")
-    line_width = max(2, round(min(canvas.size) / 240))
-    font_size = max(14, round(min(canvas.size) / 35))
+    min_side = min(canvas.size)
+    line_width = max(2, round(min_side / 210))
+    font_size = max(15, round(min_side / 30))
     font = _label_font(font_size)
-    padding = max(3, line_width)
+    padding = max(4, line_width)
 
     # Optional subtle fill for highlight style, without obscuring the object
     if style in ("highlight", "contour"):
@@ -120,17 +125,16 @@ def draw_detections(
             x1, y1, x2, y2 = round(box.x1), round(box.y1), round(box.x2), round(box.y2)
             color = _rgb_color(detection.class_id)
             cv2.rectangle(overlay, (x1, y1), (x2, y2), color, -1)
-        # Very light 15% tint so underlying object details remain completely clear
         cv2.addWeighted(overlay, 0.15, np_canvas, 0.85, 0, np_canvas)
         canvas = Image.fromarray(np_canvas)
 
     draw = ImageDraw.Draw(canvas)
+    placed_labels: list[tuple[int, int, int, int]] = []
     for detection in result.detections:
         box = detection.box.clip(*canvas.size) or detection.box.clamp(*canvas.size)
         color = _rgb_color(detection.class_id)
         coordinates = (round(box.x1), round(box.y1), round(box.x2), round(box.y2))
 
-        # Always draw crisp rectangular bounding box border (no contour obscuring the box)
         draw.rectangle(coordinates, outline=color, width=line_width)
 
         label = detection_label(detection.class_id)
@@ -138,17 +142,37 @@ def draw_detections(
         left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
         text_width = right - left
         text_height = bottom - top
-        label_x = max(0, min(coordinates[0], canvas.width - text_width - padding * 2))
-        label_y = max(0, coordinates[1] - text_height - padding * 2)
-        background = (
-            label_x,
-            label_y,
-            min(canvas.width, label_x + text_width + padding * 2),
-            min(canvas.height, label_y + text_height + padding * 2),
-        )
-        draw.rectangle(background, fill=color)
+        tag_w = text_width + padding * 2
+        tag_h = text_height + padding * 2
+
+        label_x = max(0, min(coordinates[0], canvas.width - tag_w))
+        candidates_y = [
+            max(0, coordinates[1] - tag_h),
+            min(canvas.height - tag_h, coordinates[1] + line_width),
+            min(canvas.height - tag_h, max(0, coordinates[3] - tag_h)),
+        ]
+        chosen_bg = None
+        for cy in candidates_y:
+            cand = (label_x, cy, min(canvas.width, label_x + tag_w), min(canvas.height, cy + tag_h))
+            if not any(_rects_overlap(cand, prev) for prev in placed_labels):
+                chosen_bg = cand
+                break
+        if chosen_bg is None:
+            cy = candidates_y[0]
+            for step in range(1, 8):
+                ny = min(canvas.height - tag_h, cy + step * (tag_h + 2))
+                cand = (label_x, ny, min(canvas.width, label_x + tag_w), min(canvas.height, ny + tag_h))
+                if not any(_rects_overlap(cand, prev) for prev in placed_labels):
+                    chosen_bg = cand
+                    break
+        if chosen_bg is None:
+            cy = candidates_y[0]
+            chosen_bg = (label_x, cy, min(canvas.width, label_x + tag_w), min(canvas.height, cy + tag_h))
+
+        placed_labels.append(chosen_bg)
+        draw.rectangle(chosen_bg, fill=color)
         draw.text(
-            (label_x + padding, label_y + padding - top),
+            (chosen_bg[0] + padding, chosen_bg[1] + padding - top),
             text,
             fill=(255, 255, 255),
             font=font,

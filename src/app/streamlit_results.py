@@ -62,8 +62,21 @@ def render_classification_result(
             st.progress(float(prob))
 
 
+def _short_display_name(filename: str, max_len: int = 40) -> str:
+    if len(filename) <= max_len:
+        return filename
+    p = Path(filename)
+    stem = p.stem
+    suffix = p.suffix
+    keep_head = max(12, max_len - len(suffix) - 11)
+    return f"{stem[:keep_head]}...{stem[-7:]}{suffix}"
+
+
 def render_detection_result(output: ImageDetectionOutput, index: int) -> None:
-    st.subheader(f"Ảnh {index + 1}: {output.original_name}")
+    short_name = _short_display_name(output.original_name)
+    st.subheader(f"Ảnh {index + 1}: {short_name}")
+    if short_name != output.original_name:
+        st.caption(f"Tệp gốc: `{output.original_name}` ({output.result.image_width} × {output.result.image_height} px)")
     preview, details = st.columns([3, 2], gap="large")
     with preview:
         st.image(output.annotated_png, width="stretch")
@@ -83,7 +96,11 @@ def render_detection_result(output: ImageDetectionOutput, index: int) -> None:
             st.metric("Thời gian xử lý", f"{output.processing_ms:.0f} ms")
         rows = detection_rows(output.result, output.details)
         if rows:
-            st.dataframe(rows, width="stretch", hide_index=True)
+            compact_rows = [
+                {"Loại rác": r["Loại rác"], "Độ tin cậy": r["Độ tin cậy"]}
+                for r in rows
+            ]
+            st.dataframe(compact_rows, width="stretch", hide_index=True)
             st.dataframe(count_rows(output.result), width="stretch", hide_index=True)
             for message, tone in summarize_bin_guidance(
                 detection.class_id for detection in output.result.detections
@@ -100,3 +117,6 @@ def render_detection_result(output: ImageDetectionOutput, index: int) -> None:
             key=f"download-csv-{index}",
             on_click="ignore",
         )
+    if rows:
+        with st.expander("Bảng tọa độ & chi tiết phân loại đầy đủ", expanded=False):
+            st.dataframe(rows, width="stretch", hide_index=True)

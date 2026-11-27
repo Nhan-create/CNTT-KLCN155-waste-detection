@@ -12,6 +12,7 @@ from src.detection.fusion import (
     fuse_detections,
     suppress_cluster_boxes,
     suppress_coincident_cross_class,
+    suppress_nested_same_class,
 )
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.tiling import TiledDetector, compute_tiles
@@ -59,6 +60,28 @@ def test_class_wise_nms_and_wbf_fusion() -> None:
     )
     assert len(fused_cal.detections) == 1
     assert fused_cal.detections[0].class_id == "plastic"
+
+    # Nested same-class filter drops bottle-cap sub-parts & weaker shifted duplicates
+    full_bag = Detection(7, "plastic", 0.88, BoundingBox(10, 10, 110, 110))
+    cap_subpart = Detection(7, "plastic", 0.58, BoundingBox(20, 15, 50, 45))
+    shifted_dup = Detection(7, "plastic", 0.48, BoundingBox(15, 45, 112, 145))
+    other_bag = Detection(7, "plastic", 0.70, BoundingBox(120, 10, 195, 110))
+    pruned = suppress_nested_same_class([full_bag, cap_subpart, shifted_dup, other_bag])
+    assert [round(d.confidence, 2) for d in pruned] == [0.88, 0.70]
+
+    # Reference coordinate snapping pulls coarse box edges toward sharp YOLO box
+    coarse_ssd = DetectionResult((Detection(7, "plastic", 0.95, BoundingBox(2, 2, 108, 108)),), 200, 200, 5.0)
+    sharp_yolo = DetectionResult((Detection(7, "plastic", 0.80, BoundingBox(12, 12, 98, 98)),), 200, 200, 5.0)
+    snapped = fuse_detections(
+        [coarse_ssd, sharp_yolo],
+        weights=(0.40, 0.60),
+        score_powers=(2.2, 1.0),
+        coord_reference_index=1,
+        coord_snap_alpha=0.80,
+    )
+    assert len(snapped.detections) == 1
+    assert snapped.detections[0].box.x1 > 9.5
+    assert snapped.detections[0].box.x2 < 100.5
 
 
 def test_tiled_detector_merges_overlapping_windows() -> None:

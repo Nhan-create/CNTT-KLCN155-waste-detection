@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from src.app.detection_service import DetectionService
-from src.detection.types import DetectionResult
+from src.detection.types import BoundingBox, Detection, DetectionResult
 from src.detection.visualization import detection_label, draw_detections
 
 
@@ -187,21 +187,44 @@ def annotated_filename(original_name: str) -> str:
     return f"{stem or 'anh'}_nhan_dien.png"
 
 
+def _scale_result_for_preview(
+    result: DetectionResult, target_width: int, target_height: int
+) -> DetectionResult:
+    if (result.image_width, result.image_height) == (target_width, target_height):
+        return result
+    sx = target_width / max(1, result.image_width)
+    sy = target_height / max(1, result.image_height)
+    scaled = tuple(
+        Detection(
+            d.class_index,
+            d.class_id,
+            d.confidence,
+            BoundingBox(d.box.x1 * sx, d.box.y1 * sy, d.box.x2 * sx, d.box.y2 * sy),
+        )
+        for d in result.detections
+    )
+    return DetectionResult(scaled, target_width, target_height, result.inference_ms)
+
+
 def analyze_image_file(
     filename: str,
     payload: bytes,
     service: DetectionService,
     style: str = "box",
-    max_preview_side: int | None = 1920,
+    max_preview_side: int | None = 1440,
 ) -> ImageDetectionOutput:
     started = time.perf_counter()
     image = open_image(payload)
     result, details = service.detect_with_details(image)
     if len(details) != len(result.detections):
         details = ()
-    annotated = draw_detections(image, result, style=style)
-    if max_preview_side is not None and max(annotated.size) > max_preview_side:
-        annotated.thumbnail((max_preview_side, max_preview_side), Image.Resampling.LANCZOS)
+    preview_img = image
+    preview_result = result
+    if max_preview_side is not None and max(image.size) > max_preview_side:
+        preview_img = image.copy()
+        preview_img.thumbnail((max_preview_side, max_preview_side), Image.Resampling.BILINEAR)
+        preview_result = _scale_result_for_preview(result, *preview_img.size)
+    annotated = draw_detections(preview_img, preview_result, style=style)
     buffer = io.BytesIO()
     annotated.save(buffer, format="PNG", compress_level=1)
     return ImageDetectionOutput(

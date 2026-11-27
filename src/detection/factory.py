@@ -37,4 +37,6 @@ def create_detector(
         iou_threshold=fusion_iou_threshold,
         confidence_threshold=input_threshold, output_threshold=confidence_threshold,
         max_detections=max_detections,
+        coord_reference_index=1,
+        coord_snap_alpha=0.65,
     )

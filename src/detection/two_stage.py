@@ -14,6 +14,7 @@ from src.detection.fusion import (
     class_wise_nms,
     suppress_cluster_boxes,
     suppress_coincident_cross_class,
+    suppress_nested_same_class,
 )
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.types import Detection, DetectionResult
@@ -85,8 +86,8 @@ class TwoStageDetector:
         max_detections: int = 100,
         scoring_mode: str = "product",
         blend_weight: float = 0.55,
-        detector_override_threshold: float = 0.80,
-        classifier_override_floor: float = 0.45,
+        detector_override_threshold: float = 0.70,
+        classifier_override_floor: float = 0.50,
     ) -> None:
         if batch_size <= 0 or top_k <= 0 or max_detections <= 0:
             raise ValueError("batch_size, top_k and max_detections must be positive")
@@ -181,7 +182,8 @@ class TwoStageDetector:
             iou_threshold=0.72,
             max_detections=self.max_detections,
         )
-        survivors = suppress_cluster_boxes(survivors)[: self.max_detections]
+        survivors = suppress_cluster_boxes(survivors)
+        survivors = suppress_nested_same_class(survivors)[: self.max_detections]
         return [refined[id(detection)] for detection in survivors]
 
     def detect_pil(self, image: Image.Image) -> DetectionResult:
