@@ -16,14 +16,19 @@ DEFAULT_SSDLITE_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_ssdlite320_10cls
 DEFAULT_SSDLITE_V2_PATH = ARTIFACTS / "detection_v2/E2_ssdlite320_10cls/weights/best.pt"
 DEFAULT_YOLO_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt"
 DEFAULT_YOLO_V2_PATH = ARTIFACTS / "detection_v2/E1_yolov8n_10cls/weights/best.pt"
+DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
+DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
 DEFAULT_SSDLITE_PATH = (
     DEFAULT_SSDLITE_V4_PATH if DEFAULT_SSDLITE_V4_PATH.is_file() else DEFAULT_SSDLITE_V2_PATH
 )
 DEFAULT_YOLO_PATH = (
     DEFAULT_YOLO_V4_PATH if DEFAULT_YOLO_V4_PATH.is_file() else DEFAULT_YOLO_V2_PATH
 )
+DEFAULT_YOLOV8S_PATH = (
+    DEFAULT_YOLOV8S_V10_PATH if DEFAULT_YOLOV8S_V10_PATH.is_file() else DEFAULT_YOLOV8S_V91_PATH
+)
 DEFAULT_CLASSIFIER_PATH = ARTIFACTS / "official_run/best_model.pt"
-DETECTION_BACKENDS = ("ssdlite", "yolov8n", "wbf")
+DETECTION_BACKENDS = ("ssdlite", "yolov8n", "yolov8s", "wbf")
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,7 @@ class DetectionWebSettings:
     model_path: Path = DEFAULT_SSDLITE_PATH
     backend: str = "ssdlite"
     secondary_model_path: Path | None = None
+    yolov8s_model_path: Path = DEFAULT_YOLOV8S_PATH
     device: str = "auto"
     confidence_threshold: float = 0.35
     iou_threshold: float = 0.55
@@ -149,6 +155,8 @@ def parse_detection_settings(
     parser.add_argument("--detector", type=Path, default=env.get("WASTE_DETECTOR"))
     parser.add_argument("--secondary-detector", type=Path,
                         default=env.get("WASTE_SECONDARY_DETECTOR"))
+    parser.add_argument("--yolov8s-detector", type=Path,
+                        default=env.get("WASTE_YOLOV8S_DETECTOR", defaults.yolov8s_model_path))
     parser.add_argument("--classifier", type=Path,
                         default=env.get("WASTE_CLASSIFIER", defaults.classifier_path))
     parser.add_argument("--device", default=defaults.device)
@@ -180,7 +188,12 @@ def parse_detection_settings(
     if unknown:
         raise ValueError(f"Unknown detector options: {' '.join(unknown)}")
 
-    default_path = DEFAULT_YOLO_PATH if values.backend == "yolov8n" else DEFAULT_SSDLITE_PATH
+    if values.backend == "yolov8n":
+        default_path = DEFAULT_YOLO_PATH
+    elif values.backend == "yolov8s":
+        default_path = values.yolov8s_detector or DEFAULT_YOLOV8S_PATH
+    else:
+        default_path = DEFAULT_SSDLITE_PATH
     per_class, disabled = (), ()
     if values.thresholds:
         per_class, disabled = load_threshold_configuration(values.thresholds)
@@ -190,6 +203,10 @@ def parse_detection_settings(
         secondary_model_path=(
             values.secondary_detector
             or (DEFAULT_YOLO_PATH if values.backend == "wbf" else None)
+        ),
+        yolov8s_model_path=(
+            values.detector if values.backend == "yolov8s" and values.detector
+            else (values.yolov8s_detector or DEFAULT_YOLOV8S_PATH)
         ),
         device=values.device,
         confidence_threshold=values.confidence_threshold,
@@ -228,9 +245,14 @@ def paths_for_backend(
 ) -> tuple[Path, Path | None]:
     if backend not in DETECTION_BACKENDS:
         raise ValueError(f"backend must be one of {DETECTION_BACKENDS}")
+    if backend == "yolov8s":
+        return settings.yolov8s_model_path, None
     if settings.backend == "yolov8n":
         ssdlite_path = settings.secondary_model_path or DEFAULT_SSDLITE_PATH
         yolo_path = settings.model_path
+    elif settings.backend == "yolov8s":
+        ssdlite_path = DEFAULT_SSDLITE_PATH
+        yolo_path = settings.secondary_model_path or DEFAULT_YOLO_PATH
     else:
         ssdlite_path = settings.model_path
         yolo_path = settings.secondary_model_path or DEFAULT_YOLO_PATH

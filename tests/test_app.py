@@ -54,6 +54,14 @@ def test_detection_settings_and_bin_guidance(tmp_path: Path) -> None:
     assert detector_problem(settings) is None
     assert paths_for_backend(settings, "ssdlite")[0] == ckpt
 
+    s_ckpt = tmp_path / "yolov8s.pt"
+    s_ckpt.touch()
+    s_settings = parse_detection_settings(
+        ["--backend", "yolov8s", "--yolov8s-detector", str(s_ckpt)], {}
+    )
+    assert detector_problem(s_settings) is None
+    assert paths_for_backend(s_settings, "yolov8s") == (s_ckpt, None)
+
     guidance = summarize_bin_guidance(["plastic", "battery", "biological"])
     assert len(guidance) == 3
 

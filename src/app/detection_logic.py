@@ -188,7 +188,11 @@ def annotated_filename(original_name: str) -> str:
 
 
 def analyze_image_file(
-    filename: str, payload: bytes, service: DetectionService, style: str = "box"
+    filename: str,
+    payload: bytes,
+    service: DetectionService,
+    style: str = "box",
+    max_preview_side: int | None = 1920,
 ) -> ImageDetectionOutput:
     started = time.perf_counter()
     image = open_image(payload)
@@ -196,8 +200,10 @@ def analyze_image_file(
     if len(details) != len(result.detections):
         details = ()
     annotated = draw_detections(image, result, style=style)
+    if max_preview_side is not None and max(annotated.size) > max_preview_side:
+        annotated.thumbnail((max_preview_side, max_preview_side), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
-    annotated.save(buffer, format="PNG")
+    annotated.save(buffer, format="PNG", compress_level=1)
     return ImageDetectionOutput(
         original_name=filename,
         result=result,

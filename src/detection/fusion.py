@@ -48,6 +48,29 @@ def class_wise_nms(
     return kept
 
 
+def suppress_coincident_cross_class(
+    detections: Sequence[Detection],
+    *,
+    iou_threshold: float = 0.72,
+    max_detections: int | None = None,
+) -> list[Detection]:
+    """Loại bỏ các khung khác lớp chồng khít lên cùng một vật thể, giữ khung tin cậy nhất."""
+    if not 0.0 <= iou_threshold <= 1.0:
+        raise ValueError("iou_threshold must lie in [0, 1]")
+    ordered = sorted(detections, key=lambda d: (-d.confidence, d.class_index))
+    kept: list[Detection] = []
+    for candidate in ordered:
+        if all(
+            other.class_index == candidate.class_index
+            or box_iou(other.box, candidate.box) < iou_threshold
+            for other in kept
+        ):
+            kept.append(candidate)
+            if max_detections is not None and len(kept) >= max_detections:
+                break
+    return kept
+
+
 def fuse_detections(
     results: Sequence[DetectionResult],
     *,
@@ -56,6 +79,7 @@ def fuse_detections(
     confidence_threshold: float = 0.001,
     output_threshold: float = 0.0,
     max_detections: int = 100,
+    cross_class_iou_threshold: float | None = 0.72,
 ) -> DetectionResult:
     """Hợp nhất các khung dự đoán từ nhiều mô hình bằng Weighted Boxes Fusion (WBF)."""
     if not results or len(results) != len(weights):
@@ -128,6 +152,12 @@ def fuse_detections(
         )
 
     fused_rows.sort(key=lambda d: -d.confidence)
+    if cross_class_iou_threshold is not None:
+        fused_rows = suppress_coincident_cross_class(
+            fused_rows,
+            iou_threshold=cross_class_iou_threshold,
+            max_detections=max_detections,
+        )
     fused = tuple(fused_rows[:max_detections])
     elapsed = (time.perf_counter() - started) * 1000
     if all(result.inference_ms is not None for result in results):

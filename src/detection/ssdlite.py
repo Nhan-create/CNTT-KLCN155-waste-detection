@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
+from src.detection.fusion import suppress_coincident_cross_class
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.types import BoundingBox, Detection, DetectionResult
 from src.detection.yolo import DetectionError
@@ -248,4 +249,9 @@ class SSDLiteWasteDetector:
             confidence_threshold=self.confidence_threshold,
             max_detections=self.max_detections,
         )
-        return DetectionResult(result.detections, width, height, elapsed)
+        deduped = suppress_coincident_cross_class(
+            result.detections,
+            iou_threshold=0.75,
+            max_detections=self.max_detections,
+        )
+        return DetectionResult(tuple(deduped), width, height, elapsed)

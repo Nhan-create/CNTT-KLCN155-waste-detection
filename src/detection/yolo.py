@@ -10,8 +10,11 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
+from src.detection.fusion import suppress_coincident_cross_class
 from src.detection.schema import DETECTION_CLASS_NAMES as CLASS_NAMES
 from src.detection.types import BoundingBox, Detection, DetectionResult
+
+SUPPORTED_YOLO_BACKENDS = ("yolov8n", "yolov8s", "yolo11n", "yolo11s")
 
 
 class DetectionError(RuntimeError):
@@ -56,23 +59,40 @@ def _checkpoint_train_imgsz(model: Any) -> int | None:
     return size if size > 0 else None
 
 
-def validate_yolo_metadata(model: Any) -> None:
+def _detect_yolo_variant(config: Mapping[str, Any]) -> str | None:
+    filename = Path(str(config.get("yaml_file", ""))).stem.lower()
+    scale = str(config.get("scale", "")).lower()
+    if filename in SUPPORTED_YOLO_BACKENDS:
+        return filename
+    if filename in ("yolov8", "yolo11") and scale in ("n", "s"):
+        return f"{filename}{scale}"
+    if not filename:
+        dims = (config.get("depth_multiple"), config.get("width_multiple"))
+        if dims == (0.33, 0.25):
+            return "yolov8n"
+        if dims == (0.33, 0.50):
+            return "yolov8s"
+    return None
+
+
+def validate_yolo_metadata(
+    model: Any, *, expected_backend: str | None = None
+) -> str:
     network = model.model
     config = network.yaml
-    filename = Path(str(config.get("yaml_file", ""))).stem.lower()
-    if filename:
-        is_yolov8n = filename == "yolov8n" or (
-            filename == "yolov8" and config.get("scale") == "n"
+    detected_variant = _detect_yolo_variant(config)
+    if detected_variant is None:
+        raise DetectionError(
+            f"Checkpoint không dùng kiến trúc YOLO được hỗ trợ ({SUPPORTED_YOLO_BACKENDS})"
         )
-    else:
-        # E1 stores the depth and width multipliers used before the scale field.
-        is_yolov8n = (config.get("depth_multiple"), config.get("width_multiple")) == (0.33, 0.25)
-    if not is_yolov8n:
-        raise DetectionError("Checkpoint không dùng kiến trúc YOLOv8n")
+    if expected_backend is not None and detected_variant != expected_backend:
+        raise DetectionError(
+            f"Checkpoint dùng kiến trúc {detected_variant}, không khớp backend {expected_backend}"
+        )
     if _ordered_names(model.names) != CLASS_NAMES:
-        raise DetectionError("Sai thứ tự 10 lớp của YOLOv8n")
+        raise DetectionError(f"Sai thứ tự 10 lớp của {detected_variant}")
     if config.get("nc", len(CLASS_NAMES)) != len(CLASS_NAMES):
-        raise DetectionError("YOLOv8n phải có 10 lớp đầu ra")
+        raise DetectionError(f"{detected_variant} phải có 10 lớp đầu ra")
 
     checkpoint = getattr(model, "ckpt", None)
     metadata = (
@@ -80,16 +100,22 @@ def validate_yolo_metadata(model: Any) -> None:
         or (checkpoint.get("phase2_metadata") if isinstance(checkpoint, Mapping) else None)
         or {}
     )
+    meta_backend = metadata.get("backend")
     if (
-        metadata.get("backend") != "yolov8n"
+        meta_backend not in SUPPORTED_YOLO_BACKENDS
+        or meta_backend != detected_variant
+        or (expected_backend is not None and meta_backend != expected_backend)
         or metadata.get("trained") is not True
         or tuple(metadata.get("class_names", ())) != CLASS_NAMES
     ):
-        raise DetectionError("Checkpoint YOLOv8n thiếu thông tin huấn luyện 10 lớp")
+        raise DetectionError(
+            f"Checkpoint {detected_variant} thiếu hoặc lệch thông tin huấn luyện 10 lớp"
+        )
+    return detected_variant
 
 
 class WasteDetector:
-    """Bộ phát hiện vật thể rác dùng mô hình YOLOv8n."""
+    """Bộ phát hiện vật thể rác dùng mô hình Ultralytics YOLO (YOLOv8n/YOLOv8s/YOLO11)."""
 
     def __init__(
         self,
@@ -100,6 +126,8 @@ class WasteDetector:
         iou_threshold: float = 0.55,
         image_size: int | None = None,
         max_detections: int = 100,
+        expected_backend: str | None = None,
+        cross_class_iou_threshold: float | None = 0.75,
         model_factory: Callable[[str], Any] | None = None,
     ) -> None:
         if not 0.0 <= confidence_threshold <= 1.0:
@@ -110,15 +138,20 @@ class WasteDetector:
             raise ValueError("image_size must be positive")
         if max_detections <= 0:
             raise ValueError("max_detections must be positive")
+        if expected_backend is not None and expected_backend not in SUPPORTED_YOLO_BACKENDS:
+            raise ValueError(f"expected_backend must be one of {SUPPORTED_YOLO_BACKENDS}")
         self.model_path = Path(model_path)
         self.device = device
         self.confidence_threshold = confidence_threshold
         self.iou_threshold = iou_threshold
         self.image_size = image_size
         self.max_detections = max_detections
+        self.expected_backend = expected_backend
+        self.cross_class_iou_threshold = cross_class_iou_threshold
         self._model_factory = model_factory or _load_ultralytics_model
         self._model: Any | None = None
         self.train_image_size: int | None = None
+        self.loaded_backend: str | None = None
 
     @property
     def is_loaded(self) -> bool:
@@ -131,11 +164,13 @@ class WasteDetector:
             raise DetectionError(f"Không tìm thấy detector: {self.model_path}")
         try:
             model = self._model_factory(str(self.model_path))
-            validate_yolo_metadata(model)
+            self.loaded_backend = validate_yolo_metadata(
+                model, expected_backend=self.expected_backend
+            )
         except DetectionError:
             raise
         except Exception as error:
-            raise DetectionError(f"Không đọc được checkpoint YOLOv8n: {error}") from error
+            raise DetectionError(f"Không đọc được checkpoint YOLO: {error}") from error
         self.train_image_size = _checkpoint_train_imgsz(model)
         if self.image_size is None:
             self.image_size = self.train_image_size or DEFAULT_IMAGE_SIZE
@@ -198,6 +233,12 @@ class WasteDetector:
                 )
             )
         detections.sort(key=lambda row: (-row.confidence, row.class_index))
+        if self.cross_class_iou_threshold is not None:
+            detections = suppress_coincident_cross_class(
+                detections,
+                iou_threshold=self.cross_class_iou_threshold,
+                max_detections=self.max_detections,
+            )
         return DetectionResult(
             tuple(detections[: self.max_detections]), width, height, elapsed_ms
         )

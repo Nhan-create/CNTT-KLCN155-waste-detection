@@ -9,7 +9,7 @@ from typing import Protocol
 from PIL import Image
 
 from src.detection.coordinates import ensure_exif_orientation, padded_crop_box
-from src.detection.fusion import Detector, class_wise_nms
+from src.detection.fusion import Detector, class_wise_nms, suppress_coincident_cross_class
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.types import Detection, DetectionResult
 
@@ -147,6 +147,11 @@ class TwoStageDetector:
         survivors = class_wise_nms(
             [item.detection for item in refined.values()],
             iou_threshold=self.iou_threshold,
+            max_detections=self.max_detections,
+        )
+        survivors = suppress_coincident_cross_class(
+            survivors,
+            iou_threshold=0.72,
             max_detections=self.max_detections,
         )
         return [refined[id(detection)] for detection in survivors]

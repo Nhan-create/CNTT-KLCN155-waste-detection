@@ -7,7 +7,11 @@ from PIL import Image
 
 from src.app.detection_logic import apply_class_thresholds, build_detection_pipeline
 from src.app.detection_settings import parse_detection_settings
-from src.detection.fusion import class_wise_nms, fuse_detections
+from src.detection.fusion import (
+    class_wise_nms,
+    fuse_detections,
+    suppress_coincident_cross_class,
+)
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.tiling import TiledDetector, compute_tiles
 from src.detection.tracking import TemporalDetectionSmoother
@@ -29,6 +33,12 @@ def test_class_wise_nms_and_wbf_fusion() -> None:
     assert len(fused.detections) == 1
     assert fused.detections[0].class_id == "plastic"
     assert fused.detections[0].confidence == pytest.approx(0.825, rel=1e-2)
+
+    # Cross-class dedup drops coincident different-class duplicate (IoU >= 0.72)
+    # while preserving genuinely adjacent/overlapping objects (IoU < 0.72).
+    neighbor = Detection(4, "glass", 0.70, BoundingBox(55, 10, 145, 100))
+    deduped = suppress_coincident_cross_class([d1, d3, neighbor], iou_threshold=0.72)
+    assert [d.class_id for d in deduped] == ["plastic", "glass"]
 
 
 def test_tiled_detector_merges_overlapping_windows() -> None:

@@ -43,7 +43,8 @@ st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 
 MODEL_NAMES = {
     "ssdlite": "SSDLite320-MobileNetV3 (mô hình chính)",
-    "yolov8n": "YOLOv8n (mô hình đối chứng)",
+    "yolov8n": "YOLOv8n (nhanh / nhẹ)",
+    "yolov8s": "YOLOv8s (độ chính xác cao)",
     "wbf": "Hợp nhất SSDLite320 và YOLOv8n (WBF)",
 }
 

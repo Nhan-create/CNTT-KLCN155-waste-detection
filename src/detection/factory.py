@@ -19,12 +19,14 @@ def create_detector(
                    iou_threshold=iou_threshold, max_detections=max_detections)
     if backend == "ssdlite":
         return SSDLiteWasteDetector(model_path, image_size=320, **options)
-    if backend == "yolov8n":
-        return WasteDetector(model_path, image_size=image_size, **options)
+    if backend in ("yolov8n", "yolov8s", "yolo11n", "yolo11s"):
+        return WasteDetector(
+            model_path, image_size=image_size, expected_backend=backend, **options
+        )
     if backend != "wbf":
         raise ValueError(f"Unknown detector backend: {backend}")
     if secondary_model_path is None:
-        raise ValueError("WBF requires both SSDLite and YOLOv8n checkpoints")
+        raise ValueError("WBF requires both SSDLite and YOLO checkpoints")
     input_threshold = confidence_threshold if fusion_input_threshold is None else min(confidence_threshold, fusion_input_threshold)
     options["confidence_threshold"] = input_threshold
     return FusionDetector(

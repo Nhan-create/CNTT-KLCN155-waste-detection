@@ -114,3 +114,24 @@ def test_yolo_adapter_validates_classes_and_clamps_boxes(tmp_path: Path) -> None
     bad_detector = WasteDetector(weights, device="cpu", model_factory=lambda _: bad_yolo)
     with pytest.raises(DetectionError):
         bad_detector.detect_pil(Image.new("RGB", (100, 80)))
+
+    # YOLOv8s validation: accepted when matching expected_backend, rejected when mismatched
+    s_yolo = FakeYOLO()
+    s_yolo.yaml = {"scale": "s", "yaml_file": "yolov8s.yaml"}
+    s_yolo.phase2_metadata = {
+        "backend": "yolov8s",
+        "trained": True,
+        "class_names": list(DETECTION_CLASS_NAMES),
+    }
+    s_detector = WasteDetector(
+        weights, device="cpu", expected_backend="yolov8s", model_factory=lambda _: s_yolo
+    )
+    s_res = s_detector.detect_pil(Image.new("RGB", (100, 80)))
+    assert len(s_res.detections) == 1
+    assert s_detector.loaded_backend == "yolov8s"
+
+    mismatched = WasteDetector(
+        weights, device="cpu", expected_backend="yolov8s", model_factory=lambda _: FakeYOLO()
+    )
+    with pytest.raises(DetectionError):
+        mismatched.detect_pil(Image.new("RGB", (100, 80)))
