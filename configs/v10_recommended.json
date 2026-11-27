@@ -1,0 +1,19 @@
+{
+  "profile": "v10_balanced_recommended",
+  "description": "Balanced V10 upgrade: YOLOv8n V10 (10/10 classes active, +142 targeted Hard Negatives) + SSDLite320 SmallAnchor + MobileNetV3 Field-Calibrated (T*=0.8093)",
+  "recommended_backend": "yolov8n",
+  "confidence_threshold": 0.35,
+  "iou_threshold": 0.55,
+  "fusion_weights": [0.30, 0.70],
+  "checkpoints": {
+    "yolov8n": "artifacts/v10_upgrade/yolov8n_v10/weights/best.pt",
+    "ssdlite": "artifacts/autonomous_v9/task5b/stage2/S2_ssdlite320_smallanchor_20ep/weights/best.pt",
+    "yolov8s": "artifacts/autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt",
+    "classifier": "artifacts/autonomous_v9/task5a/E5A_5_mobilenetv3_v9_field_calibrated/best_model.pt"
+  },
+  "protected_production_backups_intact": {
+    "official_classifier": "artifacts/official_run/best_model.pt",
+    "e4_ssdlite": "artifacts/detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt",
+    "e4_yolov8n": "artifacts/detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt"
+  }
+}

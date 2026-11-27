@@ -42,10 +42,10 @@ st.set_page_config(
 st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 
 MODEL_NAMES = {
-    "ssdlite": "SSDLite320-MobileNetV3 (mô hình chính)",
-    "yolov8n": "YOLOv8n (nhanh / nhẹ)",
-    "yolov8s": "YOLOv8s (độ chính xác cao)",
-    "wbf": "Hợp nhất SSDLite320 và YOLOv8n (WBF)",
+    "ssdlite": "SSDLite320-MobileNetV3 (Small-Anchor)",
+    "yolov8n": "YOLOv8n V10 (khuyến nghị thực địa — nhanh & chính xác)",
+    "yolov8s": "YOLOv8s (mô hình dung lượng lớn)",
+    "wbf": "Hợp nhất SSDLite320 + YOLOv8n V10 (WBF)",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]

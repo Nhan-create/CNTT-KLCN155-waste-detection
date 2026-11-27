@@ -12,22 +12,39 @@ from src.detection.schema import DETECTION_CLASS_NAMES
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / "artifacts"
 
+DEFAULT_SSDLITE_V9_SA_PATH = (
+    ARTIFACTS / "autonomous_v9/task5b/stage2/S2_ssdlite320_smallanchor_20ep/weights/best.pt"
+)
 DEFAULT_SSDLITE_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt"
 DEFAULT_SSDLITE_V2_PATH = ARTIFACTS / "detection_v2/E2_ssdlite320_10cls/weights/best.pt"
+DEFAULT_YOLO_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8n_v10/weights/best.pt"
 DEFAULT_YOLO_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt"
 DEFAULT_YOLO_V2_PATH = ARTIFACTS / "detection_v2/E1_yolov8n_10cls/weights/best.pt"
 DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
 DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
-DEFAULT_SSDLITE_PATH = (
-    DEFAULT_SSDLITE_V4_PATH if DEFAULT_SSDLITE_V4_PATH.is_file() else DEFAULT_SSDLITE_V2_PATH
+DEFAULT_CLASSIFIER_V9_PATH = (
+    ARTIFACTS / "autonomous_v9/task5a/E5A_5_mobilenetv3_v9_field_calibrated/best_model.pt"
 )
-DEFAULT_YOLO_PATH = (
-    DEFAULT_YOLO_V4_PATH if DEFAULT_YOLO_V4_PATH.is_file() else DEFAULT_YOLO_V2_PATH
+DEFAULT_CLASSIFIER_PROD_PATH = ARTIFACTS / "official_run/best_model.pt"
+
+
+def _first_existing(*candidates: Path) -> Path:
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[-1]
+
+
+DEFAULT_SSDLITE_PATH = _first_existing(
+    DEFAULT_SSDLITE_V9_SA_PATH, DEFAULT_SSDLITE_V4_PATH, DEFAULT_SSDLITE_V2_PATH
 )
-DEFAULT_YOLOV8S_PATH = (
-    DEFAULT_YOLOV8S_V10_PATH if DEFAULT_YOLOV8S_V10_PATH.is_file() else DEFAULT_YOLOV8S_V91_PATH
+DEFAULT_YOLO_PATH = _first_existing(
+    DEFAULT_YOLO_V10_PATH, DEFAULT_YOLO_V4_PATH, DEFAULT_YOLO_V2_PATH
 )
-DEFAULT_CLASSIFIER_PATH = ARTIFACTS / "official_run/best_model.pt"
+DEFAULT_YOLOV8S_PATH = _first_existing(DEFAULT_YOLOV8S_V10_PATH, DEFAULT_YOLOV8S_V91_PATH)
+DEFAULT_CLASSIFIER_PATH = _first_existing(
+    DEFAULT_CLASSIFIER_V9_PATH, DEFAULT_CLASSIFIER_PROD_PATH
+)
 DETECTION_BACKENDS = ("ssdlite", "yolov8n", "yolov8s", "wbf")
 
 
@@ -42,7 +59,7 @@ class DetectionWebSettings:
     iou_threshold: float = 0.55
     image_size: int | None = None
     max_detections: int = 100
-    fusion_weights: tuple[float, float] = (1.0, 1.0)
+    fusion_weights: tuple[float, float] = (0.30, 0.70)
     fusion_iou_threshold: float = 0.55
     fusion_input_threshold: float = 0.01
     per_class_thresholds: tuple[tuple[str, float], ...] = ()
