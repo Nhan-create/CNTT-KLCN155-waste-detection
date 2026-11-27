@@ -12,16 +12,21 @@ from src.detection.schema import DETECTION_CLASS_NAMES
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / "artifacts"
 
+DEFAULT_SSDLITE_V11_PATH = ARTIFACTS / "v11_upgrade/ssdlite320_v11/weights/best.pt"
 DEFAULT_SSDLITE_V9_SA_PATH = (
     ARTIFACTS / "autonomous_v9/task5b/stage2/S2_ssdlite320_smallanchor_20ep/weights/best.pt"
 )
 DEFAULT_SSDLITE_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt"
 DEFAULT_SSDLITE_V2_PATH = ARTIFACTS / "detection_v2/E2_ssdlite320_10cls/weights/best.pt"
+DEFAULT_YOLO_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8n_v11_sharp/weights/best.pt"
 DEFAULT_YOLO_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8n_v10/weights/best.pt"
 DEFAULT_YOLO_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt"
 DEFAULT_YOLO_V2_PATH = ARTIFACTS / "detection_v2/E1_yolov8n_10cls/weights/best.pt"
+DEFAULT_YOLOV8S_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11_s2/weights/best.pt"
+DEFAULT_YOLOV8S_V11_S1_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11/weights/best.pt"
 DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
 DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
+DEFAULT_CLASSIFIER_V11_PATH = ARTIFACTS / "v11_upgrade/mobilenetv3_v11/best_model.pt"
 DEFAULT_CLASSIFIER_V9_PATH = (
     ARTIFACTS / "autonomous_v9/task5a/E5A_5_mobilenetv3_v9_field_calibrated/best_model.pt"
 )
@@ -36,14 +41,27 @@ def _first_existing(*candidates: Path) -> Path:
 
 
 DEFAULT_SSDLITE_PATH = _first_existing(
-    DEFAULT_SSDLITE_V9_SA_PATH, DEFAULT_SSDLITE_V4_PATH, DEFAULT_SSDLITE_V2_PATH
+    DEFAULT_SSDLITE_V11_PATH,
+    DEFAULT_SSDLITE_V9_SA_PATH,
+    DEFAULT_SSDLITE_V4_PATH,
+    DEFAULT_SSDLITE_V2_PATH,
 )
 DEFAULT_YOLO_PATH = _first_existing(
-    DEFAULT_YOLO_V10_PATH, DEFAULT_YOLO_V4_PATH, DEFAULT_YOLO_V2_PATH
+    DEFAULT_YOLO_V11_PATH,
+    DEFAULT_YOLO_V10_PATH,
+    DEFAULT_YOLO_V4_PATH,
+    DEFAULT_YOLO_V2_PATH,
 )
-DEFAULT_YOLOV8S_PATH = _first_existing(DEFAULT_YOLOV8S_V10_PATH, DEFAULT_YOLOV8S_V91_PATH)
+DEFAULT_YOLOV8S_PATH = _first_existing(
+    DEFAULT_YOLOV8S_V11_PATH,
+    DEFAULT_YOLOV8S_V11_S1_PATH,
+    DEFAULT_YOLOV8S_V10_PATH,
+    DEFAULT_YOLOV8S_V91_PATH,
+)
 DEFAULT_CLASSIFIER_PATH = _first_existing(
-    DEFAULT_CLASSIFIER_V9_PATH, DEFAULT_CLASSIFIER_PROD_PATH
+    DEFAULT_CLASSIFIER_V11_PATH,
+    DEFAULT_CLASSIFIER_V9_PATH,
+    DEFAULT_CLASSIFIER_PROD_PATH,
 )
 DETECTION_BACKENDS = ("ssdlite", "yolov8n", "yolov8s", "wbf")
 
@@ -59,9 +77,10 @@ class DetectionWebSettings:
     iou_threshold: float = 0.55
     image_size: int | None = None
     max_detections: int = 100
-    fusion_weights: tuple[float, float] = (0.45, 0.55)
+    fusion_weights: tuple[float, float] = (0.40, 0.60)
+    fusion_score_powers: tuple[float, float] = (2.2, 1.0)
     fusion_iou_threshold: float = 0.55
-    fusion_input_threshold: float = 0.08
+    fusion_input_threshold: float = 0.06
     per_class_thresholds: tuple[tuple[str, float], ...] = ()
     disabled_classes: tuple[str, ...] = ()
     thresholds_path: Path | None = None
@@ -72,8 +91,8 @@ class DetectionWebSettings:
     classifier_path: Path = DEFAULT_CLASSIFIER_PATH
     two_stage_padding: float = 0.10
     two_stage_proposal_threshold: float = 0.08
-    two_stage_scoring_mode: str = "product"
-    two_stage_blend_weight: float = 0.65
+    two_stage_scoring_mode: str = "blend"
+    two_stage_blend_weight: float = 0.55
 
 
 def detector_input_threshold(settings: DetectionWebSettings) -> float:
@@ -136,6 +155,10 @@ def validate_detection_settings(settings: DetectionWebSettings) -> None:
         not math.isfinite(value) or value <= 0 for value in settings.fusion_weights
     ):
         raise ValueError("fusion_weights must contain two finite positive values")
+    if len(settings.fusion_score_powers) != 2 or any(
+        not math.isfinite(value) or value <= 0 for value in settings.fusion_score_powers
+    ):
+        raise ValueError("fusion_score_powers must contain two finite positive values")
     if not 0.0 <= settings.fusion_iou_threshold <= 1.0:
         raise ValueError("fusion_iou_threshold must be between 0 and 1")
     if not 0.0 <= settings.fusion_input_threshold <= 1.0:

@@ -122,6 +122,7 @@ def fuse_detections(
     results: Sequence[DetectionResult],
     *,
     weights: Sequence[float] = (1.0, 1.0),
+    score_powers: Sequence[float] | None = None,
     iou_threshold: float = 0.55,
     confidence_threshold: float = 0.001,
     output_threshold: float = 0.0,
@@ -134,6 +135,12 @@ def fuse_detections(
         raise ValueError("Provide one weight per detector result")
     if any(not math.isfinite(w) or w <= 0 for w in weights):
         raise ValueError("Fusion weights must be finite and positive")
+    if score_powers is not None:
+        if len(score_powers) != len(results):
+            raise ValueError("Provide one score_power per detector result")
+        if any(not math.isfinite(p) or p <= 0 for p in score_powers):
+            raise ValueError("score_powers must be finite and positive")
+    powers = tuple(1.0 for _ in results) if score_powers is None else tuple(float(p) for p in score_powers)
     for value in (iou_threshold, confidence_threshold, output_threshold):
         if not 0 <= value <= 1:
             raise ValueError("Fusion thresholds must lie in [0, 1]")
@@ -142,7 +149,7 @@ def fuse_detections(
 
     width, height = results[0].image_width, results[0].image_height
     boxes_list, scores_list, labels_list = [], [], []
-    for result in results:
+    for result, power in zip(results, powers, strict=True):
         if (result.image_width, result.image_height) != (width, height):
             raise ValueError("Cannot fuse boxes from different image dimensions")
         boxes, scores, labels = [], [], []
@@ -156,7 +163,8 @@ def fuse_detections(
             if not (0 <= box.x1 < box.x2 <= width and 0 <= box.y1 < box.y2 <= height):
                 raise ValueError("Fusion box is outside its original image")
             boxes.append([box.x1 / width, box.y1 / height, box.x2 / width, box.y2 / height])
-            scores.append(detection.confidence)
+            raw_score = min(1.0, max(0.0, float(detection.confidence)))
+            scores.append(raw_score if power == 1.0 else (raw_score ** power))
             labels.append(index)
         boxes_list.append(boxes)
         scores_list.append(scores)

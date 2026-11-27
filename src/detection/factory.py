@@ -11,6 +11,7 @@ def create_detector(
     iou_threshold: float = 0.55, image_size: int | None = None, max_detections: int = 100,
     fusion_weights: tuple[float, float] = (1.0, 1.0), fusion_iou_threshold: float = 0.55,
     fusion_input_threshold: float | None = None,
+    fusion_score_powers: tuple[float, float] | None = None,
 ):
     from src.detection.ssdlite import SSDLiteWasteDetector
     from src.detection.yolo import WasteDetector
@@ -32,7 +33,8 @@ def create_detector(
     return FusionDetector(
         (SSDLiteWasteDetector(model_path, image_size=320, **options),
          WasteDetector(secondary_model_path, image_size=image_size, **options)),
-        weights=fusion_weights, iou_threshold=fusion_iou_threshold,
+        weights=fusion_weights, score_powers=fusion_score_powers,
+        iou_threshold=fusion_iou_threshold,
         confidence_threshold=input_threshold, output_threshold=confidence_threshold,
         max_detections=max_detections,
     )

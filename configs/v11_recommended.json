@@ -1,0 +1,64 @@
+{
+  "version": "v11",
+  "recommended_backend": "wbf",
+  "recommended_confidence_threshold": 0.28,
+  "checkpoints": {
+    "classifier": "artifacts/v11_upgrade/mobilenetv3_v11/best_model.pt",
+    "ssdlite": "artifacts/v11_upgrade/ssdlite320_v11/weights/best.pt",
+    "yolov8n": "artifacts/v11_upgrade/yolov8n_v11_sharp/weights/best.pt",
+    "yolov8s": "artifacts/v11_upgrade/yolov8s_v11_s2/weights/best.pt"
+  },
+  "wbf": {
+    "weights": [0.40, 0.60],
+    "score_powers": [2.2, 1.0],
+    "iou_threshold": 0.55,
+    "input_threshold": 0.06,
+    "cross_class_iou_threshold": 0.72,
+    "suppress_clusters": true
+  },
+  "two_stage": {
+    "scoring_mode": "blend",
+    "blend_weight": 0.55,
+    "detector_override_threshold": 0.80,
+    "classifier_override_floor": 0.45,
+    "classifier_temperature": 1.38
+  },
+  "verified_metrics": {
+    "mobilenetv3_v11": {
+      "field_val_463_acc": 0.6933,
+      "field_val_463_macro_f1": 0.6573,
+      "field_val_463_ece": 0.0498,
+      "studio_test_2223_acc": 0.9447,
+      "locked_test_field_677_acc": 0.6012
+    },
+    "ssdlite320_v11": {
+      "val_259_map50": 0.3051,
+      "val_259_map50_95": 0.1675,
+      "locked_test_363_map50": 0.1676,
+      "hard_neg_40_at_035_fp_per_img": 0.525
+    },
+    "yolov8n_v11_sharp": {
+      "val_259_map50": 0.3631,
+      "val_259_map50_95": 0.2418,
+      "val_259_zero_recall": 0,
+      "locked_test_363_map50": 0.2080,
+      "locked_test_363_map50_95": 0.1450,
+      "locked_test_363_zero_recall": 0,
+      "hard_neg_40_at_035_fp_per_img": 0.35
+    },
+    "yolov8s_v11_s2": {
+      "val_259_map50": 0.3329,
+      "val_259_map50_95": 0.2168,
+      "locked_test_363_map50": 0.1565,
+      "locked_test_363_zero_recall": 0,
+      "hard_neg_40_at_035_fp_per_img": 0.225
+    },
+    "wbf_v11_calibrated": {
+      "val_259_coco_map50": 0.3460,
+      "val_259_coco_map50_95": 0.2151,
+      "locked_test_363_coco_map50": 0.2034,
+      "locked_test_363_coco_map50_95": 0.1348,
+      "hard_neg_40_at_035_fp_per_img": 0.275
+    }
+  }
+}

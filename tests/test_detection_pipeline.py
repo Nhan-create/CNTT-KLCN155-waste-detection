@@ -48,6 +48,18 @@ def test_class_wise_nms_and_wbf_fusion() -> None:
     cleaned = suppress_cluster_boxes([cluster, child_a, child_b])
     assert [d.class_id for d in cleaned] == ["glass", "metal"]
 
+    # Score-power calibration tames over-confident detector before WBF
+    overconf_ssd = DetectionResult((Detection(4, "glass", 0.90, BoundingBox(10, 10, 100, 100)),), 200, 200, 5.0)
+    cal_yolo = DetectionResult((Detection(7, "plastic", 0.65, BoundingBox(10, 10, 100, 100)),), 200, 200, 5.0)
+    fused_cal = fuse_detections(
+        [overconf_ssd, cal_yolo],
+        weights=(0.40, 0.60),
+        score_powers=(2.2, 1.0),
+        iou_threshold=0.55,
+    )
+    assert len(fused_cal.detections) == 1
+    assert fused_cal.detections[0].class_id == "plastic"
+
 
 def test_tiled_detector_merges_overlapping_windows() -> None:
     tiles = compute_tiles(1000, 800, tile_size=640, overlap=0.2)
@@ -97,6 +109,36 @@ def test_two_stage_detector_rescores_proposals() -> None:
     assert res.detections[0].class_id == "metal"
     assert res.detections[0].box == BoundingBox(10, 10, 80, 80)
     assert res.detections[0].confidence == pytest.approx(0.80 * 0.91)
+
+    # Blend mode + high-confidence detector guard when classifier is uncertain (<0.45)
+    class UnsureClassifier:
+        class_names = DETECTION_CLASS_NAMES
+
+        def predict_proba(self, images):
+            row = [0.06] * len(DETECTION_CLASS_NAMES)
+            row[DETECTION_CLASS_NAMES.index("glass")] = 0.34
+            return [row for _ in images]
+
+    guarded = TwoStageDetector(
+        DummyDetector(),
+        UnsureClassifier(),
+        scoring_mode="blend",
+        blend_weight=0.55,
+    )
+    res_guarded = guarded.detect_pil(Image.new("RGB", (120, 120)))
+    assert len(res_guarded.detections) == 1
+    assert res_guarded.detections[0].class_id == "plastic"
+    assert res_guarded.detections[0].confidence == pytest.approx(0.80)
+
+    blended = TwoStageDetector(
+        DummyDetector(),
+        DummyClassifier(),
+        scoring_mode="blend",
+        blend_weight=0.55,
+    )
+    res_blend = blended.detect_pil(Image.new("RGB", (120, 120)))
+    assert res_blend.detections[0].class_id == "metal"
+    assert res_blend.detections[0].confidence == pytest.approx(0.55 * 0.80 + 0.45 * 0.91)
 
 
 def test_tiling_preserves_small_boxes_and_offsets() -> None:

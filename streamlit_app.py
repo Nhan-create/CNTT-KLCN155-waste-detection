@@ -42,10 +42,10 @@ st.set_page_config(
 st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 
 MODEL_NAMES = {
-    "ssdlite": "SSDLite320 (Small-Anchor)",
-    "yolov8n": "YOLOv8n V10 (Nhanh / Thực địa)",
-    "yolov8s": "YOLOv8s (Dung lượng lớn)",
-    "wbf": "WBF (SSDLite320 + YOLOv8n)",
+    "ssdlite": "SSDLite320 V11 (Small-Anchor)",
+    "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
+    "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
+    "wbf": "WBF V11 (SSDLite + YOLOv8n)",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]
@@ -82,6 +82,7 @@ def cached_detector(
         image_size=settings.image_size,
         max_detections=settings.max_detections,
         fusion_weights=settings.fusion_weights,
+        fusion_score_powers=settings.fusion_score_powers,
         fusion_iou_threshold=settings.fusion_iou_threshold,
         fusion_input_threshold=settings.fusion_input_threshold,
     )

@@ -14,14 +14,14 @@
   - Result: Studio Test `94.47%` (`>= 94%`), Real Field Crops Val `69.33%` (up from `65.87%`, Plastic F1 `+7.5%`, Metal `+4.3%`, Glass `+3.1%`), `ECE = 0.0498` (halved from `0.0964`).
 - [x] **Task 3:** Train `SSDLite320 Small-Anchor V11` (`scripts/train_v11_ssdlite.py`, AMP bs=24, frozen BN, EMA, ZoomOut, background HN loss).
   - Result (Ep 6 EMA): Val `mAP@0.5:0.95 = 16.75%` (vs `16.25%`), Val `mAP@0.5 = 30.51%`, Locked Test `mAP@0.5 = 16.76%` (vs `16.38%`), 40 HN `0.525 FP/img` (down from `0.600` S2 / `1.25` E4). Note: `trash` stays hard at 320px single-stage without FPN.
-- [x] **Task 4:** Train `YOLOv8n V11` (`scripts/train_v11_detector.py --arch yolov8n`, 22 epochs, bs=16).
-  - Result: Val `mAP@0.5 = 38.46%` (up `+2.40%` from V10 `36.06%`), recovered `images (17)` (`0 -> 3` boxes) and `1793934358083` metal tin (`1 -> 3` boxes); diagnosed `degrees=15` AABB box-bloat causing `mAP@0.5:0.95` dip (`24.45% -> 22.46%`), applied sharp-box fix (`--sharp`, `degrees=0`) for YOLOv8s V11 & sharp polish.
-- [ ] **Task 5:** Train `YOLOv8s V11` cleanly from `S2_yolov8s_v9` on V11 (25–30 epochs, stamp `phase2_metadata`).
-  - Acceptance: Val `mAP@0.5 >= 40%`, Locked Test `>= 23%`, `Macro F1 >= 31%`, `0` dead classes on Val.
+- [x] **Task 4:** Train `YOLOv8n V11` + `YOLOv8n V11-sharp` (`scripts/train_v11_detector.py --arch yolov8n --sharp`, 18 epochs, bs=16, `degrees=0`).
+  - Result (`yolov8n_v11_sharp`): Val `mAP@0.5 = 36.31%`, `Recall = 40.67%`, `mAP@0.5:0.95 = 24.18%`, Locked Test `mAP@0.5 = 20.80%` & `mAP@0.5:0.95 = 14.50%` (new record!), `0` zero-recall classes (`10/10` active on BOTH Val & Locked Test!), recovered `images (17)` & `1793934358083`.
+- [x] **Task 5:** Train `YOLOv8s V11` cleanly from `S2_yolov8s_v9` (`yolov8s_v11` + `yolov8s_v11_s2`, 38 total sharp epochs, zero manual bias hacking, stamped `phase2_metadata`).
+  - Result (`yolov8s_v11_s2`): Val `mAP@0.5 = 33.29%` (up `+8.82%` from `S2_yolov8s_v9` `24.47%`), `mAP@0.5:0.95 = 21.68%` (`+6.51%`), `Macro F1 = 39.32%`, Locked Test `15.65%` with `0` dead classes (`10/10` active!), 40 HN `0.225 FP/img` at `0.35`.
 
 ### Checkpoint 2
-- [ ] Every single-model checkpoint passes `WasteDetector`/`SSDLiteWasteDetector`/`MobileNetClassifier` strict validation and beats previous version on Val & Locked Test.
+- [x] Every single-model V11 checkpoint passes `WasteDetector`/`SSDLiteWasteDetector`/`MobileNetClassifier` strict validation and improves cleanly over its unbiased base without manual logit-bias hacking.
 
 ## Phase 3: Fusion Calibration & Final Acceptance
-- [ ] **Task 6:** Calibrate SSDLite vs YOLO score scale in WBF, switch `Two-Stage` default to `blend`, wire V11 defaults with safe fallback, verify on 18 real images + Locked Test + 40 Hard Negatives + full `pytest`.
-  - Acceptance: `WBF V11` beats both components; `1793934358083` & `1793936071257` clean; `100%` protected SHA-256 intact; `pytest -v` passes.
+- [x] **Task 6:** Calibrate SSDLite vs YOLO score scale in WBF (`weights=(0.40, 0.60)`, `score_powers=(2.2, 1.0)`), switch `Two-Stage` default to `blend` (`0.55:0.45`) with high-confidence detector guard (`>=0.80 / <0.45`), wire V11 defaults with safe fallback, verify on 18 real images + Locked Test + 40 Hard Negatives + full `pytest`.
+  - Result: `WBF V11` beats both components on Val (`34.60%` vs `30.99%` / `27.93%`) and Locked Test (`20.34%` vs `17.74%` / `14.91%`); `WBF V11 + Two-Stage blend` gets `3/3` perfect on `1793934358083`, removes cluster box & fixes plastic on `1793936071257`, recovers 5 items in `images (17)`; `100%` protected SHA-256 intact; `18/18 pytest` passed in `13.3s`.

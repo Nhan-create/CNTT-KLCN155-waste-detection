@@ -9,7 +9,12 @@ from typing import Protocol
 from PIL import Image
 
 from src.detection.coordinates import ensure_exif_orientation, padded_crop_box
-from src.detection.fusion import Detector, class_wise_nms, suppress_coincident_cross_class
+from src.detection.fusion import (
+    Detector,
+    class_wise_nms,
+    suppress_cluster_boxes,
+    suppress_coincident_cross_class,
+)
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.types import Detection, DetectionResult
 
@@ -79,13 +84,24 @@ class TwoStageDetector:
         top_k: int = 3,
         max_detections: int = 100,
         scoring_mode: str = "product",
-        blend_weight: float = 0.65,
+        blend_weight: float = 0.55,
+        detector_override_threshold: float = 0.80,
+        classifier_override_floor: float = 0.45,
     ) -> None:
         if batch_size <= 0 or top_k <= 0 or max_detections <= 0:
             raise ValueError("batch_size, top_k and max_detections must be positive")
         if scoring_mode not in ("product", "blend"):
             raise ValueError("scoring_mode must be 'product' or 'blend'")
-        if not all(0 <= value <= 1 for value in (iou_threshold, min_score, blend_weight)):
+        if not all(
+            0 <= value <= 1
+            for value in (
+                iou_threshold,
+                min_score,
+                blend_weight,
+                detector_override_threshold,
+                classifier_override_floor,
+            )
+        ):
             raise ValueError("Thresholds and blend_weight must lie in [0, 1]")
         if not math.isfinite(pad_ratio) or pad_ratio < 0:
             raise ValueError("pad_ratio must be finite and non-negative")
@@ -100,6 +116,8 @@ class TwoStageDetector:
         self.max_detections = max_detections
         self.scoring_mode = scoring_mode
         self.blend_weight = blend_weight
+        self.detector_override_threshold = detector_override_threshold
+        self.classifier_override_floor = classifier_override_floor
         self.last_details: tuple[RefinedDetection, ...] = ()
 
     def refine(self, image: Image.Image, proposals: Sequence[Detection]) -> list[RefinedDetection]:
@@ -121,13 +139,22 @@ class TwoStageDetector:
                     raise ValueError("Invalid classifier probabilities")
                 ranks = sorted(range(len(row)), key=row.__getitem__, reverse=True)
                 best = ranks[0]
-                class_index = self.mapping[best]
-                confidence = proposal.confidence * row[best]
-                if self.scoring_mode == "blend":
-                    confidence = (
-                        self.blend_weight * proposal.confidence
-                        + (1 - self.blend_weight) * row[best]
-                    )
+                best_prob = float(row[best])
+                # Guard: if detector is very confident and classifier is unsure, preserve detector label
+                if (
+                    proposal.confidence >= self.detector_override_threshold
+                    and best_prob < self.classifier_override_floor
+                ):
+                    class_index = proposal.class_index
+                    confidence = proposal.confidence
+                else:
+                    class_index = self.mapping[best]
+                    confidence = proposal.confidence * best_prob
+                    if self.scoring_mode == "blend":
+                        confidence = (
+                            self.blend_weight * proposal.confidence
+                            + (1 - self.blend_weight) * best_prob
+                        )
                 if confidence < self.min_score:
                     continue
                 detection = Detection(
@@ -136,7 +163,7 @@ class TwoStageDetector:
                 refined[id(detection)] = RefinedDetection(
                     detection=detection,
                     detector_score=proposal.confidence,
-                    classifier_prob=row[best],
+                    classifier_prob=best_prob,
                     detector_class_id=proposal.class_id,
                     top_k=tuple(
                         (DETECTION_CLASS_NAMES[self.mapping[index]], row[index])
@@ -154,6 +181,7 @@ class TwoStageDetector:
             iou_threshold=0.72,
             max_detections=self.max_detections,
         )
+        survivors = suppress_cluster_boxes(survivors)[: self.max_detections]
         return [refined[id(detection)] for detection in survivors]
 
     def detect_pil(self, image: Image.Image) -> DetectionResult:
