@@ -103,20 +103,24 @@ def resolve_safe_batch(arch: str, requested_batch: int) -> int:
     free_bytes, total_bytes = torch.cuda.mem_get_info()
     free_mib = free_bytes / (1024 * 1024)
     print(f"Detected GPU free VRAM: {free_mib:.0f} MiB / {total_bytes / (1024*1024):.0f} MiB", flush=True)
-    if arch == "yolov8s":
+    if arch in ("yolov8s", "yolo11s"):
         return 8 if free_mib >= 2450 else 4
     return 16 if free_mib >= 3000 else (8 if free_mib >= 1500 else 4)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arch", choices=("yolov8n", "yolov8s"), required=True)
+    parser.add_argument("--arch", choices=("yolov8n", "yolov8s", "yolo11n", "yolo11s"), required=True)
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--batch", type=int, default=0, help="0 = auto-select based on free VRAM")
     parser.add_argument("--lr0", type=float, default=0.0)
+    parser.add_argument("--optimizer", choices=("AdamW", "SGD"), default="AdamW")
+    parser.add_argument("--data-yaml", type=Path, default=None, help="Optional explicit dataset yaml")
     parser.add_argument("--sharp", action="store_true", help="Use sharp-box upright V11 dataset with degrees=0, flipud=0")
     parser.add_argument("--tight-box", action="store_true", help="High-res 800px box-tightening fine-tune (box=10.5, dfl=2.2, mixup=0)")
     parser.add_argument("--imgsz", type=int, default=0, help="Override image size (default 640, or 800 for --tight-box)")
+    parser.add_argument("--box-gain", type=float, default=0.0)
+    parser.add_argument("--dfl-gain", type=float, default=0.0)
     parser.add_argument("--warm-start", type=Path, default=None, help="Optional explicit warm-start checkpoint")
     parser.add_argument("--reset-cls-bias", action="store_true", help="Reset Detect head class biases uniformly before fine-tuning")
     parser.add_argument("--run-name", type=str, default="")
@@ -129,14 +133,19 @@ def main() -> None:
     t0 = time.perf_counter()
     backend = args.arch
     run_name = args.run_name or f"{backend}_v11"
-    data_yaml = V11_SHARP_YAML if args.sharp else V11_YAML
+    data_yaml = args.data_yaml or (V11_SHARP_YAML if args.sharp else V11_YAML)
     imgsz = args.imgsz if args.imgsz > 0 else (800 if args.tight_box else 640)
     batch = resolve_safe_batch(backend, args.batch)
-    lr0 = args.lr0 if args.lr0 > 0 else (0.00055 if backend == "yolov8n" else 0.00075)
+    if args.lr0 > 0:
+        lr0 = args.lr0
+    elif args.optimizer == "SGD":
+        lr0 = 0.01
+    else:
+        lr0 = 0.00055 if backend in ("yolov8n", "yolo11n") else 0.00075
 
     print(
-        f"Training {run_name} (sharp={args.sharp}, tight_box={args.tight_box}, imgsz={imgsz}, "
-        f"epochs={args.epochs}, batch={batch}, lr0={lr0}) | "
+        f"Training {run_name} (arch={backend}, opt={args.optimizer}, sharp={args.sharp}, tight_box={args.tight_box}, "
+        f"imgsz={imgsz}, epochs={args.epochs}, batch={batch}, lr0={lr0}) | "
         f"CUDA={torch.cuda.is_available()} "
         f"({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'})",
         flush=True,
@@ -151,23 +160,30 @@ def main() -> None:
             REPO / "artifacts" / "autonomous_v9" / "task5b" / "stage3_best_extended"
             / "S3_yolov8n_v9_extended_85ep" / "weights" / "best.pt"
         )
-    else:
+    elif backend == "yolov8s":
         warm_src = (
             REPO / "artifacts" / "autonomous_v9" / "task5b" / "stage2"
             / "S2_yolov8s_v9" / "weights" / "best.pt"
         )
         fallback = REPO / "yolov8s.pt"
+    else:
+        warm_src = REPO / f"{backend}.pt"
+        fallback = warm_src
 
     if warm_src.is_file():
-        base_weights = prepare_clean_warmstart(
-            warm_src,
-            OUT_PROJECT / "_clean_inits" / f"{run_name}_warm_clean.pt",
-            reset_cls_bias_uniform=args.reset_cls_bias,
-        )
-        print(
-            f"Using clean warm-start from {warm_src} (reset_cls_bias={args.reset_cls_bias}) -> {base_weights}",
-            flush=True,
-        )
+        if warm_src.name in ("yolo11n.pt", "yolo11s.pt", "yolov8n.pt", "yolov8s.pt"):
+            base_weights = warm_src
+            print(f"Using official COCO pretrained weights: {base_weights}", flush=True)
+        else:
+            base_weights = prepare_clean_warmstart(
+                warm_src,
+                OUT_PROJECT / "_clean_inits" / f"{run_name}_warm_clean.pt",
+                reset_cls_bias_uniform=args.reset_cls_bias,
+            )
+            print(
+                f"Using clean warm-start from {warm_src} (reset_cls_bias={args.reset_cls_bias}) -> {base_weights}",
+                flush=True,
+            )
     elif fallback.is_file():
         base_weights = prepare_clean_warmstart(
             fallback, OUT_PROJECT / "_clean_inits" / f"{backend}_v11_fallback_clean.pt"
@@ -179,28 +195,30 @@ def main() -> None:
     run_dir = OUT_PROJECT / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    box_gain = args.box_gain if args.box_gain > 0 else (10.5 if args.tight_box else 7.5)
+    dfl_gain = args.dfl_gain if args.dfl_gain > 0 else (2.2 if args.tight_box else 1.5)
     model = YOLO(str(base_weights))
     model.train(
         data=str(data_yaml),
         epochs=args.epochs,
-        patience=8,
+        patience=10,
         imgsz=imgsz,
         batch=batch,
         device=0 if torch.cuda.is_available() else "cpu",
         workers=2,
-        optimizer="AdamW",
+        optimizer=args.optimizer,
         lr0=lr0,
-        lrf=0.03,
+        lrf=0.01 if args.optimizer == "SGD" else 0.03,
         weight_decay=0.0005,
-        warmup_epochs=1.5 if args.tight_box else 2.0,
+        warmup_epochs=3.0 if args.optimizer == "SGD" else (1.5 if args.tight_box else 2.0),
         cos_lr=True,
         amp=True,
-        box=10.5 if args.tight_box else 7.5,
-        dfl=2.2 if args.tight_box else 1.5,
+        box=box_gain,
+        dfl=dfl_gain,
         mosaic=0.6 if args.tight_box else 1.0,
-        close_mosaic=max(7, args.epochs // 2) if args.tight_box else max(5, args.epochs // 4),
-        mixup=0.0 if args.tight_box else 0.08,
-        copy_paste=0.0 if args.tight_box else 0.10,
+        close_mosaic=max(8, args.epochs // 4) if args.epochs >= 30 else (max(7, args.epochs // 2) if args.tight_box else max(5, args.epochs // 4)),
+        mixup=0.0 if args.tight_box else 0.05,
+        copy_paste=0.0 if args.tight_box else 0.06,
         degrees=0.0 if (args.sharp or args.tight_box) else 15.0,
         perspective=0.0 if (args.sharp or args.tight_box) else 0.0005,
         translate=0.08 if args.tight_box else 0.10,
