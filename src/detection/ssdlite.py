@@ -76,7 +76,7 @@ def build_ssdlite(
         if not bw_path.is_file():
             raise DetectionError(f"Không tìm thấy checkpoint backbone classifier: {bw_path}")
         ckpt = torch.load(bw_path, map_location="cpu", weights_only=False)
-        cls_sd = ckpt.get("state_dict", ckpt.get("model_state_dict", ckpt))
+        cls_sd = ckpt.get("model_state", ckpt.get("state_dict", ckpt.get("model_state_dict", ckpt)))
         ssd_sd = model.state_dict()
         transfer_dict = {}
         for k, v in cls_sd.items():

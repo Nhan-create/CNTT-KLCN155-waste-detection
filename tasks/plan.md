@@ -13,11 +13,11 @@ Upgrade all 5 model components of `CNTT-KLCN155-waste-detection` (Shared V11 Dat
 
 ### Phase 1: Shared Foundation (Post-Processing & V11 Dataset)
 - [x] Task 0: Add `suppress_cluster_boxes` in `src/detection/fusion.py`, wire into `yolo.py`, `ssdlite.py` & `fuse_detections`, shorten `MODEL_NAMES` in `streamlit_app.py`, add unit tests.
-- [ ] Task 1: Build `scripts/build_v11_dataset.py` -> `data/detection_v11_balanced` (audit & clean `public_trash_bin` hard negatives, add indoor top-down + scarce-class real samples with zero leakage against Val/Locked Test/`D:\Hinh_Anh_Rac`).
+- [x] Task 1: Build `scripts/build_v11_dataset.py` -> `data/detection_v11_balanced` (audit & clean `public_trash_bin` hard negatives, add indoor top-down + scarce-class real samples with zero leakage against Val/Locked Test/`D:\Hinh_Anh_Rac`).
 
 ### Checkpoint: Phase 1
-- [ ] `compileall` and `pytest -v` pass 100%.
-- [ ] Cluster box on `1793936071257` eliminated; zero dataset leakage verified.
+- [x] `compileall` and `pytest -v` pass 100%.
+- [x] Cluster box on `1793936071257` eliminated; zero dataset leakage verified.
 
 ### Phase 2: Per-Model Retraining
 - [ ] Task 2: Fine-tune `MobileNetV3-Large V11` on 50/50 V11 field crops + `processed_v2` studio data with Temperature Scaling (`ECE <= 0.03`, Field Acc `>= 73%`).

@@ -3,11 +3,11 @@
 ## Phase 1: Shared Foundation
 - [x] **Task 0:** Implement `suppress_cluster_boxes` in `src/detection/fusion.py`, integrate into `yolo.py`, `ssdlite.py` & WBF, shorten `MODEL_NAMES` in `streamlit_app.py`, add tests (`tests/test_detection_pipeline.py`).
   - Acceptance: Cluster box swallowing >=2 separate child boxes removed; normal overlapping boxes preserved; dropdown labels unclipped; `pytest -v` passes.
-- [ ] **Task 1:** Create `scripts/build_v11_dataset.py` and build `data/detection_v11_balanced`.
+- [x] **Task 1:** Create `scripts/build_v11_dataset.py` and build `data/detection_v11_balanced`.
   - Acceptance: Clean `public_trash_bin` hard negatives; >=550 effective boxes/class; `0` SHA-256 overlap with V9 Val (`259`), Locked Test (`363`), and `D:\Hinh_Anh_Rac`.
 
 ### Checkpoint 1
-- [ ] `pytest -v` passes; `1793936071257` cluster box gone; `v11_summary.json` zero-leakage verified.
+- [x] `pytest -v` passes; `1793936071257` cluster box gone; `v11_summary.json` zero-leakage verified.
 
 ## Phase 2: Per-Model Retraining
 - [ ] **Task 2:** Train `MobileNetV3-Large V11` (`scripts/train_v11_classifier.py`) with 50/50 field crops + studio + Temperature Scaling.
