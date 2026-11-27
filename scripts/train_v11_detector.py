@@ -162,7 +162,7 @@ def main() -> None:
         imgsz=640,
         batch=batch,
         device=0 if torch.cuda.is_available() else "cpu",
-        workers=4,
+        workers=2,
         optimizer="AdamW",
         lr0=lr0,
         lrf=0.03,

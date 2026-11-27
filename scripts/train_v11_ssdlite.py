@@ -92,9 +92,9 @@ class SSDLiteV11Dataset(Dataset):
         record = self.records[index]
         with Image.open(record["image"]) as opened:
             image = ImageOps.exif_transpose(opened).convert("RGB")
-        # Resize very large val/test images only in train (keep val/test exact original size!)
-        if self.augment and max(image.size) > 640:
-            image.thumbnail((640, 640), Image.Resampling.BILINEAR)
+        # SSDLite320 resizes internally to 320x320; capping train decode at 400px speeds I/O without loss
+        if self.augment and max(image.size) > 400:
+            image.thumbnail((400, 400), Image.Resampling.BILINEAR)
         width, height = image.size
         boxes: list[list[float]] = []
         labels: list[int] = []
@@ -108,9 +108,6 @@ class SSDLiteV11Dataset(Dataset):
                 labels.append(class_id + 1)
 
         if self.augment:
-            # Photometric jitter
-            if random.random() < 0.75:
-                image = self.color_jitter(image)
             # Random ZoomOut (helps small objects & glossy-floor scale variance)
             if boxes and random.random() < 0.35:
                 image, boxes = self._apply_zoom_out(image, boxes)
@@ -124,6 +121,17 @@ class SSDLiteV11Dataset(Dataset):
         boxes_tensor = torch.tensor(boxes, dtype=torch.float32).reshape(-1, 4)
         labels_tensor = torch.tensor(labels, dtype=torch.int64)
         return tensor, {"boxes": boxes_tensor, "labels": labels_tensor}, record
+
+
+def _gpu_color_jitter(img: torch.Tensor) -> torch.Tensor:
+    if random.random() >= 0.75:
+        return img
+    x = img * random.uniform(0.76, 1.26)
+    c_mean = x.mean(dim=(1, 2), keepdim=True)
+    x = (x - c_mean) * random.uniform(0.80, 1.22) + c_mean
+    gray = 0.299 * x[0:1] + 0.587 * x[1:2] + 0.114 * x[2:3]
+    x = (x - gray) * random.uniform(0.80, 1.22) + gray
+    return x.clamp_(0.0, 1.0)
 
 
 def train_one_epoch(
@@ -142,7 +150,7 @@ def train_one_epoch(
     totals: collections.Counter[str] = collections.Counter()
     image_count = 0
     for batch_idx, (images, targets, _) in enumerate(loader, 1):
-        images = [img.to(device, non_blocking=True) for img in images]
+        images = [_gpu_color_jitter(img.to(device, non_blocking=True)) for img in images]
         targets = [{k: v.to(device, non_blocking=True) for k, v in t.items()} for t in targets]
         optimizer.zero_grad(set_to_none=True)
         losses = model(images, targets)
@@ -170,10 +178,10 @@ def count_zero_recall_classes(val_report: dict) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--epochs", type=int, default=32)
-    parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--lr", type=float, default=0.00045)
-    parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--epochs", type=int, default=28)
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--lr", type=float, default=0.0004)
+    parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--patience", type=int, default=9)
     parser.add_argument("--minimum-background-samples", type=int, default=48)

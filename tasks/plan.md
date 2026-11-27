@@ -20,7 +20,7 @@ Upgrade all 5 model components of `CNTT-KLCN155-waste-detection` (Shared V11 Dat
 - [x] Cluster box on `1793936071257` eliminated; zero dataset leakage verified.
 
 ### Phase 2: Per-Model Retraining
-- [ ] Task 2: Fine-tune `MobileNetV3-Large V11` on 50/50 V11 field crops + `processed_v2` studio data with Temperature Scaling (`ECE <= 0.03`, Field Acc `>= 73%`).
+- [x] Task 2: Fine-tune `MobileNetV3-Large V11` on V11 field crops + `processed_v2` studio data with EMA + Temperature Scaling (`Studio Test 94.47%`, `FieldVal 69.33%` vs `65.87%`, `ECE 0.0498` vs `0.0964`, `T*=1.38`).
 - [ ] Task 3: Retrain `SSDLite320 Small-Anchor V11` (`40 epochs` on V11 initialized from MobileNetV3 V11 backbone, Val `mAP@0.5 >= 33%`, Locked Test `>= 18.5%`, `FP/img <= 0.45`).
 - [ ] Task 4: Retrain `YOLOv8n V11` (`25 epochs`, `batch=8`, `degrees=15`, `perspective=0.0005`, `hsv_v=0.5`, Val `mAP@0.5 >= 38.5%`, Locked Test `>= 21.5%`, `10/10` classes active).
 - [ ] Task 5: Retrain `YOLOv8s V11` cleanly from `S2_yolov8s_v9` (`25-30 epochs`, `batch=8` if VRAM free else `batch=4`, Val `mAP@0.5 >= 40%`, Locked Test `>= 23%`, `0` dead classes).

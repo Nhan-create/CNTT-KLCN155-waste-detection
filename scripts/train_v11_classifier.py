@@ -1,21 +1,25 @@
-"""Train MobileNetV3-Large V11 on 50/50 V11 real field crops + processed_v2 studio data with Temperature Scaling."""
+"""Train MobileNetV3-Large V11 fast on RTX 2050: RAM-buffered JPEGs, GPU-vectorized color jitter, bs=32 (no WDDM spillover), EMA, and Temperature Scaling."""
 
 from __future__ import annotations
 
 import collections
+import copy
+import io
 import json
-import math
 import random
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
+from torch.utils.data import DataLoader, Dataset, TensorDataset, WeightedRandomSampler
 from torchvision.transforms import v2
+
+warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -56,7 +60,6 @@ def extract_crops_from_pairs(
     pad_ratio: float = 0.16,
     min_box_px: int = 16,
 ) -> list[tuple[Path, int]]:
-    """Extract GT object crops once to disk for fast deterministic training/eval."""
     if out_dir.is_dir():
         existing = []
         for cls_name in CLASS_NAMES:
@@ -136,20 +139,92 @@ def collect_studio_split(split_dir: Path) -> list[tuple[Path, int]]:
     return rows
 
 
-class CropDataset(Dataset):
-    def __init__(self, samples: list[tuple[Path, int]], transform) -> None:
+def load_rgb_image(path: Path) -> Image.Image:
+    with Image.open(path) as opened:
+        im = ImageOps.exif_transpose(opened)
+        if im.mode == "P":
+            im = im.convert("RGBA").convert("RGB")
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        else:
+            im = im.copy()
+    return im
+
+
+def encode_jpeg_ram(path: Path, max_side: int = 288) -> bytes:
+    im = load_rgb_image(path)
+    if max(im.size) > max_side:
+        im.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()
+
+
+class RamBufferedDataset(Dataset):
+    """All samples stored as compact JPEG bytes in RAM (~110 MB total); zero disk I/O during epochs."""
+
+    def __init__(self, entries: list[tuple[bytes, int, bool]], cpu_tf) -> None:
+        self.entries = entries
+        self.cpu_tf = cpu_tf
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def __getitem__(self, index: int):
+        raw, label, is_field = self.entries[index]
+        with Image.open(io.BytesIO(raw)) as opened:
+            tensor = self.cpu_tf(opened)
+        if is_field and random.random() < 0.14:
+            tensor = torch.rot90(tensor, random.choice((1, 3)), dims=(-2, -1))
+        return tensor, label
+
+
+def preload_eval_dataset(samples: list[tuple[Path, int]], eval_tf) -> TensorDataset:
+    xs = []
+    ys = []
+    for path, label in samples:
+        xs.append(eval_tf(load_rgb_image(path)))
+        ys.append(label)
+    return TensorDataset(torch.stack(xs, dim=0), torch.tensor(ys, dtype=torch.long))
+
+
+class EvalDiskDataset(Dataset):
+    def __init__(self, samples: list[tuple[Path, int]], eval_tf) -> None:
         self.samples = samples
-        self.transform = transform
+        self.eval_tf = eval_tf
 
     def __len__(self) -> int:
         return len(self.samples)
 
-    def __getitem__(self, index: int):
-        path, label = self.samples[index]
-        with Image.open(path) as opened:
-            im = ImageOps.exif_transpose(opened).convert("RGB")
-            tensor = self.transform(im)
-        return tensor, label
+    def __getitem__(self, idx: int):
+        path, label = self.samples[idx]
+        return self.eval_tf(load_rgb_image(path)), label
+
+
+def gpu_augment_and_normalize(
+    x_uint8: torch.Tensor,
+    mean: torch.Tensor,
+    std: torch.Tensor,
+    *,
+    training: bool,
+) -> torch.Tensor:
+    """Vectorized GPU float conversion + brightness/contrast/saturation jitter + ImageNet normalize."""
+    x = x_uint8.to(dtype=torch.float32).div_(255.0)
+    if training:
+        b = x.shape[0]
+        # Random brightness (0.78..1.24)
+        bright = torch.empty((b, 1, 1, 1), device=x.device).uniform_(0.78, 1.24)
+        x = x * bright
+        # Random contrast (0.80..1.22)
+        c_mean = x.mean(dim=(2, 3), keepdim=True)
+        contrast = torch.empty((b, 1, 1, 1), device=x.device).uniform_(0.80, 1.22)
+        x = (x - c_mean) * contrast + c_mean
+        # Random saturation (0.82..1.20)
+        gray = (0.299 * x[:, 0:1] + 0.587 * x[:, 1:2] + 0.114 * x[:, 2:3])
+        sat = torch.empty((b, 1, 1, 1), device=x.device).uniform_(0.82, 1.20)
+        x = (x - gray) * sat + gray
+        x = x.clamp_(0.0, 1.0)
+    return (x - mean) / std
 
 
 def compute_ece(probs: np.ndarray, labels: np.ndarray, n_bins: int = 15) -> float:
@@ -213,22 +288,36 @@ def collect_logits(model: nn.Module, loader: DataLoader, device: torch.device) -
 
 
 def fit_temperature(logits: torch.Tensor, labels: torch.Tensor) -> float:
-    """Grid + fine search for optimal temperature minimizing NLL on field validation crops."""
     best_t = 1.0
-    best_nll = float("inf")
-    for t in np.linspace(0.5, 4.0, 141):
-        nll = float(nn.functional.cross_entropy(logits / float(t), labels).item())
-        if nll < best_nll:
-            best_nll = nll
+    best_obj = float("inf")
+    y_np = labels.cpu().numpy()
+    for t in np.linspace(0.6, 3.5, 117):
+        scaled = logits / float(t)
+        nll = float(nn.functional.cross_entropy(scaled, labels).item())
+        probs = torch.softmax(scaled, dim=1).cpu().numpy()
+        ece = compute_ece(probs, y_np)
+        obj = nll + 0.6 * ece
+        if obj < best_obj:
+            best_obj = obj
             best_t = float(t)
-    lo = max(0.25, best_t - 0.1)
-    hi = best_t + 0.1
-    for t in np.linspace(lo, hi, 81):
-        nll = float(nn.functional.cross_entropy(logits / float(t), labels).item())
-        if nll < best_nll:
-            best_nll = nll
+    for t in np.linspace(max(0.3, best_t - 0.1), best_t + 0.1, 81):
+        scaled = logits / float(t)
+        nll = float(nn.functional.cross_entropy(scaled, labels).item())
+        probs = torch.softmax(scaled, dim=1).cpu().numpy()
+        ece = compute_ece(probs, y_np)
+        obj = nll + 0.6 * ece
+        if obj < best_obj:
+            best_obj = obj
             best_t = float(t)
     return round(best_t, 4)
+
+
+@torch.no_grad()
+def update_ema(ema_model: nn.Module, model: nn.Module, decay: float = 0.99) -> None:
+    for ep, mp in zip(ema_model.parameters(), model.parameters()):
+        ep.data.mul_(decay).add_(mp.data, alpha=1.0 - decay)
+    for eb, mb in zip(ema_model.buffers(), model.buffers()):
+        eb.data.copy_(mb.data)
 
 
 def main() -> None:
@@ -242,9 +331,8 @@ def main() -> None:
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"Training MobileNetV3-Large V11 on {device}", flush=True)
+    print(f"Training MobileNetV3-Large V11 (GPU-aug + RAM-buffer + bs=32 + EMA) on {device}", flush=True)
 
-    # 1. Extract real field crops (train from V11 originals; val from V9 Val; test from Locked Test)
     orig_records = json.loads(V11_ORIG_MANIFEST.read_text(encoding="utf-8"))
     train_pairs = [(Path(r["image"]), Path(r["labels"])) for r in orig_records]
     field_train = extract_crops_from_pairs(train_pairs, CROP_CACHE_DIR / "train_v11", pad_ratio=0.18)
@@ -254,112 +342,117 @@ def main() -> None:
     field_test = extract_crops_from_pairs(
         collect_dir_pairs(LOCKED_TEST_IMG_DIR, LOCKED_TEST_LBL_DIR), CROP_CACHE_DIR / "test_locked", pad_ratio=0.10
     )
-    studio_train = collect_studio_split(STUDIO_DIR / "train")
+    studio_train_all = collect_studio_split(STUDIO_DIR / "train")
     studio_val = collect_studio_split(STUDIO_DIR / "val")
     studio_test = collect_studio_split(STUDIO_DIR / "test")
 
+    # Buffer all 5,991 field crops + stratified 3,000 studio images in RAM (~100 MB total)
+    rng_s = random.Random(42)
+    by_cls = collections.defaultdict(list)
+    for p, y in studio_train_all:
+        by_cls[y].append((p, y))
+    studio_train_buf_items = []
+    for y in range(len(CLASS_NAMES)):
+        items = list(by_cls[y])
+        rng_s.shuffle(items)
+        studio_train_buf_items.extend(items[:320])
+
     print(
-        f"Data sizes: field_train={len(field_train)}, studio_train={len(studio_train)} | "
-        f"field_val={len(field_val)}, studio_val={len(studio_val)} | "
-        f"field_test={len(field_test)}, studio_test={len(studio_test)}",
+        f"Buffering {len(field_train)} field crops + {len(studio_train_buf_items)} studio samples to RAM...",
         flush=True,
     )
-    field_train_counts = collections.Counter(CLASS_NAMES[y] for _, y in field_train)
-    print("Field train crops per class:", dict(sorted(field_train_counts.items())), flush=True)
+    ram_entries: list[tuple[bytes, int, bool]] = []
+    for p, y in field_train:
+        ram_entries.append((p.read_bytes(), y, True))
+    for p, y in studio_train_buf_items:
+        ram_entries.append((encode_jpeg_ram(p, max_side=288), y, False))
+    print(f"RAM buffer ready in {time.perf_counter()-t0:.1f}s ({len(ram_entries)} items)", flush=True)
 
-    # 2. Transforms
-    train_tf = v2.Compose([
-        v2.RandomResizedCrop(224, scale=(0.68, 1.0), ratio=(0.8, 1.25)),
-        v2.RandomHorizontalFlip(0.5),
-        v2.RandomVerticalFlip(0.25),
-        v2.RandomRotation(25),
-        v2.ColorJitter(brightness=0.30, contrast=0.30, saturation=0.25, hue=0.04),
+    cpu_train_tf = v2.Compose([
         v2.ToImage(),
-        v2.ToDtype(torch.float32, scale=True),
-        v2.Normalize(mean=NORM_MEAN, std=NORM_STD),
-        v2.RandomErasing(p=0.18, scale=(0.02, 0.16)),
+        v2.RandomResizedCrop(224, scale=(0.82, 1.0), ratio=(0.86, 1.16), antialias=True),
+        v2.RandomHorizontalFlip(0.5),
     ])
     eval_tf = v2.Compose([
-        v2.Resize((224, 224)),
         v2.ToImage(),
+        v2.Resize((224, 224), antialias=True),
         v2.ToDtype(torch.float32, scale=True),
         v2.Normalize(mean=NORM_MEAN, std=NORM_STD),
     ])
 
-    # 3. Combined 50/50 domain-balanced & class-balanced sampler (6,400 samples/epoch)
-    combined_train = field_train + studio_train
+    # 72% V11 field crops + 28% studio; boost weak field classes mildly (count^-0.25)
     f_counts = collections.Counter(y for _, y in field_train)
-    s_counts = collections.Counter(y for _, y in studio_train)
-    weights = []
-    # Each domain contributes 0.5 total weight; within each domain, inverse-sqrt class balance
-    f_raw = [1.0 / math.sqrt(max(1, f_counts[y])) for _, y in field_train]
-    s_raw = [1.0 / math.sqrt(max(1, s_counts[y])) for _, y in studio_train]
-    f_sum = sum(f_raw)
-    s_sum = sum(s_raw)
-    weights.extend(0.58 * (w / f_sum) for w in f_raw)  # 58% real field crops
-    weights.extend(0.42 * (w / s_sum) for w in s_raw)  # 42% studio
+    s_counts = collections.Counter(y for _, y in studio_train_buf_items)
+    f_raw = [1.0 / (max(1, f_counts[y]) ** 0.25) for _, y in field_train]
+    s_raw = [1.0 / (max(1, s_counts[y]) ** 0.20) for _, y in studio_train_buf_items]
+    f_sum, s_sum = sum(f_raw), sum(s_raw)
+    weights = [0.72 * (w / f_sum) for w in f_raw] + [0.28 * (w / s_sum) for w in s_raw]
 
-    epoch_samples = 6400
+    epoch_samples = 3840  # 120 batches of 32 -> ~20s/epoch on RTX 2050!
+    train_ds = RamBufferedDataset(ram_entries, cpu_train_tf)
     sampler = WeightedRandomSampler(weights, num_samples=epoch_samples, replacement=True)
-    train_loader = DataLoader(
-        CropDataset(combined_train, train_tf),
-        batch_size=32,
-        sampler=sampler,
-        num_workers=2,
-        pin_memory=device.type == "cuda",
-        persistent_workers=True,
-    )
-    field_val_loader = DataLoader(CropDataset(field_val, eval_tf), batch_size=64, shuffle=False, num_workers=0)
-    studio_val_loader = DataLoader(CropDataset(studio_val, eval_tf), batch_size=64, shuffle=False, num_workers=0)
-    field_test_loader = DataLoader(CropDataset(field_test, eval_tf), batch_size=64, shuffle=False, num_workers=0)
-    studio_test_loader = DataLoader(CropDataset(studio_test, eval_tf), batch_size=64, shuffle=False, num_workers=0)
+    train_loader = DataLoader(train_ds, batch_size=32, sampler=sampler, num_workers=0, pin_memory=device.type == "cuda")
 
-    # 4. Load starting checkpoint
+    field_val_loader = DataLoader(preload_eval_dataset(field_val, eval_tf), batch_size=64, shuffle=False)
+    field_test_loader = DataLoader(preload_eval_dataset(field_test, eval_tf), batch_size=64, shuffle=False)
+    studio_val_sub = rng_s.sample(studio_val, min(600, len(studio_val)))
+    studio_val_sub_loader = DataLoader(preload_eval_dataset(studio_val_sub, eval_tf), batch_size=64, shuffle=False)
+    studio_val_full_loader = DataLoader(EvalDiskDataset(studio_val, eval_tf), batch_size=64, shuffle=False, num_workers=0)
+    studio_test_loader = DataLoader(EvalDiskDataset(studio_test, eval_tf), batch_size=64, shuffle=False, num_workers=0)
+
     init_path = INIT_CKPT if INIT_CKPT.is_file() else FALLBACK_CKPT
     loaded = load_checkpoint(init_path, torch.device("cpu"))
     init_temp = float(loaded.metadata.training_config.get("temperature", 1.0))
     model = build_model_from_checkpoint(loaded, device)
-    print(f"Loaded warm-start classifier: {init_path} (init T={init_temp})", flush=True)
+    ema_model = copy.deepcopy(model).eval()
+    print(f"Loaded warm-start classifier: {init_path.name} (init T={init_temp})", flush=True)
 
-    # Baseline eval
+    mean_t = torch.tensor(NORM_MEAN, device=device).view(1, 3, 1, 1)
+    std_t = torch.tensor(NORM_STD, device=device).view(1, 3, 1, 1)
+
     fv_logits0, fv_y = collect_logits(model, field_val_loader, device)
-    sv_logits0, sv_y = collect_logits(model, studio_val_loader, device)
+    sv_logits0, sv_y = collect_logits(model, studio_val_sub_loader, device)
     base_fv = compute_metrics_from_logits(fv_logits0, fv_y, temperature=init_temp)
     base_sv = compute_metrics_from_logits(sv_logits0, sv_y, temperature=init_temp)
     print(
-        f"Baseline (Epoch 0): FieldVal acc={base_fv['accuracy']:.4f} f1={base_fv['macro_f1']:.4f} ece={base_fv['ece']:.4f} | "
-        f"StudioVal acc={base_sv['accuracy']:.4f} f1={base_sv['macro_f1']:.4f}",
+        f"Baseline (Ep 0): FieldVal acc={base_fv['accuracy']:.4f} f1={base_fv['macro_f1']:.4f} ece={base_fv['ece']:.4f} | "
+        f"StudioValSub acc={base_sv['accuracy']:.4f}",
         flush=True,
     )
 
-    # 5. Train 15 epochs with differential LR + CosineAnnealingLR + Label Smoothing
-    epochs = 15
+    epochs = 16
     backbone_params = [p for n, p in model.named_parameters() if not n.startswith("classifier.")]
     head_params = [p for n, p in model.named_parameters() if n.startswith("classifier.")]
     optimizer = torch.optim.AdamW(
         [
-            {"params": backbone_params, "lr": 1.2e-4},
-            {"params": head_params, "lr": 5.0e-4},
+            {"params": backbone_params, "lr": 5.0e-5},
+            {"params": head_params, "lr": 2.2e-4},
         ],
         weight_decay=1e-4,
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-5)
-    criterion = nn.CrossEntropyLoss(label_smoothing=0.08)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=5e-6)
+    criterion = nn.CrossEntropyLoss(label_smoothing=0.03)
     scaler = torch.amp.GradScaler(device=device.type, enabled=device.type == "cuda")
 
-    best_score = 0.65 * base_fv["macro_f1"] + 0.35 * base_sv["accuracy"]
+    best_score = 0.50 * base_fv["accuracy"] + 0.30 * base_fv["macro_f1"] + 0.20 * base_sv["accuracy"]
     best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     best_epoch = 0
-    history = [{"epoch": 0, "field_val": base_fv, "studio_val": base_sv, "score": round(best_score, 4)}]
+    best_tag_src = "init"
+    history = [{"epoch": 0, "field_val": base_fv, "studio_val_sub": base_sv, "score": round(best_score, 4)}]
 
     for epoch in range(1, epochs + 1):
         ep_t0 = time.perf_counter()
         model.train()
+        if epoch > epochs - 4:
+            for m in model.modules():
+                if isinstance(m, nn.modules.batchnorm._BatchNorm):
+                    m.eval()
         running_loss = 0.0
         seen = 0
-        for x, y in train_loader:
-            x = x.to(device, non_blocking=True)
+        for x_u8, y in train_loader:
+            x_u8 = x_u8.to(device, non_blocking=True)
             y = y.to(device, non_blocking=True)
+            x = gpu_augment_and_normalize(x_u8, mean_t, std_t, training=True)
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, enabled=device.type == "cuda"):
                 logits = model(x)
@@ -369,49 +462,60 @@ def main() -> None:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
             scaler.step(optimizer)
             scaler.update()
+            update_ema(ema_model, model, decay=0.985)
             running_loss += float(loss.detach()) * len(y)
             seen += len(y)
         scheduler.step()
 
-        fv_logits, fv_y = collect_logits(model, field_val_loader, device)
-        sv_logits, sv_y = collect_logits(model, studio_val_loader, device)
-        fv_m = compute_metrics_from_logits(fv_logits, fv_y, temperature=1.0)
-        sv_m = compute_metrics_from_logits(sv_logits, sv_y, temperature=1.0)
-        score = 0.65 * fv_m["macro_f1"] + 0.35 * sv_m["accuracy"]
+        # Evaluate both live model and EMA model, keep whichever generalizes best
+        best_ep_sc = -1.0
+        best_ep_cand = None
+        for tag_src, cand_m in (("live", model), ("ema", ema_model)):
+            fv_l, _ = collect_logits(cand_m, field_val_loader, device)
+            sv_l, _ = collect_logits(cand_m, studio_val_sub_loader, device)
+            fv_m = compute_metrics_from_logits(fv_l, fv_y, temperature=1.0)
+            sv_m = compute_metrics_from_logits(sv_l, sv_y, temperature=1.0)
+            sc = 0.50 * fv_m["accuracy"] + 0.30 * fv_m["macro_f1"] + 0.20 * sv_m["accuracy"]
+            if sc > best_ep_sc:
+                best_ep_sc = sc
+                best_ep_cand = (tag_src, cand_m, fv_m, sv_m, sc)
+
+        tag_src, cand_m, fv_m, sv_m, score = best_ep_cand
         elapsed = time.perf_counter() - ep_t0
-        improved = ""
-        if score > best_score and sv_m["accuracy"] >= 0.93:
+        tag = ""
+        if score > best_score and sv_m["accuracy"] >= 0.935:
             best_score = score
             best_epoch = epoch
-            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-            improved = " *BEST*"
+            best_tag_src = tag_src
+            best_state = {k: v.detach().cpu().clone() for k, v in cand_m.state_dict().items()}
+            tag = f" *BEST({tag_src})*"
         history.append(
             {
                 "epoch": epoch,
+                "src": tag_src,
                 "train_loss": round(running_loss / max(1, seen), 4),
                 "field_val": fv_m,
-                "studio_val": sv_m,
+                "studio_val_sub": sv_m,
                 "score": round(score, 4),
                 "sec": round(elapsed, 1),
             }
         )
         print(
-            f"Ep {epoch:02d}/{epochs} ({elapsed:.1f}s) loss={running_loss/max(1,seen):.4f} | "
+            f"Ep {epoch:02d}/{epochs} ({elapsed:.1f}s) [{tag_src}] loss={running_loss/max(1,seen):.4f} | "
             f"FieldVal acc={fv_m['accuracy']:.4f} f1={fv_m['macro_f1']:.4f} | "
-            f"StudioVal acc={sv_m['accuracy']:.4f} | score={score:.4f}{improved}",
+            f"StudioValSub acc={sv_m['accuracy']:.4f} | score={score:.4f}{tag}",
             flush=True,
         )
 
-    # 6. Restore best state & calibrate optimal Temperature T* strictly on V9 Val field crops
+    # Restore best state and fit Temperature T* strictly on V9 Val field crops
     model.load_state_dict(best_state, strict=True)
     fv_logits, fv_y = collect_logits(model, field_val_loader, device)
-    sv_logits, sv_y = collect_logits(model, studio_val_loader, device)
+    sv_full_logits, sv_full_y = collect_logits(model, studio_val_full_loader, device)
     opt_temp = fit_temperature(fv_logits, fv_y)
 
     final_fv = compute_metrics_from_logits(fv_logits, fv_y, temperature=opt_temp)
-    final_sv = compute_metrics_from_logits(sv_logits, sv_y, temperature=opt_temp)
+    final_sv = compute_metrics_from_logits(sv_full_logits, sv_full_y, temperature=opt_temp)
 
-    # 7. Save canonical checkpoint
     best_path = OUT_DIR / "best_model.pt"
     metadata = CheckpointMetadata(
         format_version=FORMAT_VERSION,
@@ -434,14 +538,14 @@ def main() -> None:
             "temperature": opt_temp,
             "epochs": epochs,
             "best_epoch": best_epoch,
+            "best_source": best_tag_src,
             "init_checkpoint": str(init_path),
-            "field_studio_ratio": "58/42",
-            "label_smoothing": 0.08,
+            "field_studio_ratio": "72/28",
+            "label_smoothing": 0.03,
         },
     )
     save_checkpoint(best_path, metadata, best_state, resume_state=None)
 
-    # 8. Strict consumer load test & post-selection Test eval (Studio Test + Locked Test Field Crops)
     clf = MobileNetClassifier(best_path, device="auto", prefer_onnx=False)
     smoke = clf.classify_pil(Image.new("RGB", (64, 64), (180, 180, 180)))
     print(f"MobileNetClassifier strict load OK (T={clf.temperature}, smoke={smoke.class_id} {smoke.confidence:.3f})", flush=True)
@@ -455,11 +559,11 @@ def main() -> None:
         "checkpoint": str(best_path),
         "elapsed_min": round((time.perf_counter() - t0) / 60.0, 2),
         "best_epoch": best_epoch,
+        "best_source": best_tag_src,
         "optimal_temperature": opt_temp,
         "baseline_field_val": base_fv,
-        "baseline_studio_val": base_sv,
         "v11_field_val_calibrated": final_fv,
-        "v11_studio_val_calibrated": final_sv,
+        "v11_studio_val_full_2223": final_sv,
         "v11_locked_test_field_crops": final_ft,
         "v11_studio_test_2223": final_st,
         "history": history,
