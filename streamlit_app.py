@@ -91,7 +91,16 @@ def cached_detector(
             settings.classifier_path, settings.device,
             checkpoint_version(settings.classifier_path),
         )
+    # Pre-warm weights inside cache_resource so first-image latency reflects inference, not cold load
+    _warmup_detector(base)
     return DetectionService(build_detection_pipeline(base, settings, classifier))
+
+
+def _warmup_detector(detector) -> None:
+    if hasattr(detector, "_ensure_loaded"):
+        detector._ensure_loaded()
+    for sub in getattr(detector, "detectors", ()):
+        _warmup_detector(sub)
 
 
 def main() -> None:

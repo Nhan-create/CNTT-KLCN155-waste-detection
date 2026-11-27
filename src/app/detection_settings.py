@@ -59,9 +59,9 @@ class DetectionWebSettings:
     iou_threshold: float = 0.55
     image_size: int | None = None
     max_detections: int = 100
-    fusion_weights: tuple[float, float] = (0.30, 0.70)
+    fusion_weights: tuple[float, float] = (0.45, 0.55)
     fusion_iou_threshold: float = 0.55
-    fusion_input_threshold: float = 0.01
+    fusion_input_threshold: float = 0.08
     per_class_thresholds: tuple[tuple[str, float], ...] = ()
     disabled_classes: tuple[str, ...] = ()
     thresholds_path: Path | None = None
