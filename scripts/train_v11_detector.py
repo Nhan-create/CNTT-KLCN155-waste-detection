@@ -96,7 +96,7 @@ def resolve_safe_batch(arch: str, requested_batch: int) -> int:
     print(f"Detected GPU free VRAM: {free_mib:.0f} MiB / {total_bytes / (1024*1024):.0f} MiB", flush=True)
     if arch == "yolov8s":
         return 8 if free_mib >= 2450 else 4
-    return 8 if free_mib >= 1500 else 4
+    return 16 if free_mib >= 3000 else (8 if free_mib >= 1500 else 4)
 
 
 def main() -> None:
