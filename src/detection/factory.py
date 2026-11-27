@@ -7,11 +7,12 @@ from src.detection.fusion import FusionDetector
 
 def create_detector(
     backend: str, model_path: Path | str, *, secondary_model_path: Path | str | None = None,
+    tertiary_model_path: Path | str | None = None,
     device: str = "auto", confidence_threshold: float = 0.35,
     iou_threshold: float = 0.55, image_size: int | None = None, max_detections: int = 100,
-    fusion_weights: tuple[float, float] = (1.0, 1.0), fusion_iou_threshold: float = 0.55,
+    fusion_weights: tuple[float, ...] = (0.40, 0.60), fusion_iou_threshold: float = 0.55,
     fusion_input_threshold: float | None = None,
-    fusion_score_powers: tuple[float, float] | None = None,
+    fusion_score_powers: tuple[float, ...] | None = None,
 ):
     from src.detection.ssdlite import SSDLiteWasteDetector
     from src.detection.yolo import WasteDetector
@@ -30,13 +31,35 @@ def create_detector(
         raise ValueError("WBF requires both SSDLite and YOLO checkpoints")
     input_threshold = confidence_threshold if fusion_input_threshold is None else min(confidence_threshold, fusion_input_threshold)
     options["confidence_threshold"] = input_threshold
+    detectors: list = [
+        SSDLiteWasteDetector(model_path, image_size=320, **options),
+        WasteDetector(secondary_model_path, image_size=image_size, **options),
+    ]
+    if tertiary_model_path is not None:
+        detectors.append(WasteDetector(tertiary_model_path, image_size=image_size, **options))
+    count = len(detectors)
+    if count == 3:
+        weights = fusion_weights if len(fusion_weights) == 3 else (0.30, 0.30, 0.40)
+        powers = (
+            fusion_score_powers
+            if fusion_score_powers is not None and len(fusion_score_powers) == 3
+            else (2.2, 1.0, 1.0)
+        )
+        coord_ref, coord_alpha = 2, 0.60
+    else:
+        weights = fusion_weights if len(fusion_weights) == 2 else (0.40, 0.60)
+        powers = (
+            fusion_score_powers
+            if fusion_score_powers is not None and len(fusion_score_powers) == 2
+            else (2.2, 1.0)
+        )
+        coord_ref, coord_alpha = 1, 0.65
     return FusionDetector(
-        (SSDLiteWasteDetector(model_path, image_size=320, **options),
-         WasteDetector(secondary_model_path, image_size=image_size, **options)),
-        weights=fusion_weights, score_powers=fusion_score_powers,
+        tuple(detectors),
+        weights=weights, score_powers=powers,
         iou_threshold=fusion_iou_threshold,
         confidence_threshold=input_threshold, output_threshold=confidence_threshold,
         max_detections=max_detections,
-        coord_reference_index=1,
-        coord_snap_alpha=0.65,
+        coord_reference_index=coord_ref,
+        coord_snap_alpha=coord_alpha,
     )

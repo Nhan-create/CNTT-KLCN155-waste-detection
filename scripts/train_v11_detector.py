@@ -23,13 +23,13 @@ HARD_NEG_DIR = REPO / "data" / "benchmarks" / "independent_v4g"
 OUT_PROJECT = REPO / "artifacts" / "v11_upgrade"
 
 
-def stamp_checkpoint_metadata(ckpt_path: Path, backend: str, run_name: str) -> None:
+def stamp_checkpoint_metadata(ckpt_path: Path, backend: str, run_name: str, dataset_version: str = "detection_v11_balanced") -> None:
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     meta = {
         "schema_version": 2,
         "run_name": run_name,
         "backend": backend,
-        "dataset_version": "detection_v11_balanced",
+        "dataset_version": dataset_version,
         "trained": True,
         "class_names": list(DETECTION_CLASS_NAMES),
     }
@@ -201,7 +201,7 @@ def main() -> None:
     model.train(
         data=str(data_yaml),
         epochs=args.epochs,
-        patience=10,
+        patience=15 if args.epochs >= 35 else 10,
         imgsz=imgsz,
         batch=batch,
         device=0 if torch.cuda.is_available() else "cpu",
@@ -211,6 +211,7 @@ def main() -> None:
         lrf=0.01 if args.optimizer == "SGD" else 0.03,
         weight_decay=0.0005,
         warmup_epochs=3.0 if args.optimizer == "SGD" else (1.5 if args.tight_box else 2.0),
+        warmup_bias_lr=0.0 if args.optimizer == "AdamW" else 0.05,
         cos_lr=True,
         amp=True,
         box=box_gain,
@@ -244,9 +245,10 @@ def main() -> None:
     if not best_pt.is_file():
         raise FileNotFoundError(f"Training finished without producing {best_pt}")
 
-    stamp_checkpoint_metadata(best_pt, backend=backend, run_name=run_name)
+    ds_ver = data_yaml.parent.name
+    stamp_checkpoint_metadata(best_pt, backend=backend, run_name=run_name, dataset_version=ds_ver)
     if last_pt.is_file():
-        stamp_checkpoint_metadata(last_pt, backend=backend, run_name=run_name)
+        stamp_checkpoint_metadata(last_pt, backend=backend, run_name=run_name, dataset_version=ds_ver)
 
     detector = WasteDetector(
         best_pt, device="auto", confidence_threshold=0.28, iou_threshold=0.55, expected_backend=backend

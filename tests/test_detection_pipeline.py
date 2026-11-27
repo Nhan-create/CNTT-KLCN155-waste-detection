@@ -83,6 +83,20 @@ def test_class_wise_nms_and_wbf_fusion() -> None:
     assert snapped.detections[0].box.x1 > 9.5
     assert snapped.detections[0].box.x2 < 100.5
 
+    # 3-model WBF V12 (SSDLite + YOLOv8n + YOLO11s) snaps box toward tertiary reference
+    sharp_y11s = DetectionResult((Detection(7, "plastic", 0.85, BoundingBox(14, 14, 96, 96)),), 200, 200, 5.0)
+    fused_3m = fuse_detections(
+        [coarse_ssd, sharp_yolo, sharp_y11s],
+        weights=(0.30, 0.30, 0.40),
+        score_powers=(2.2, 1.0, 1.0),
+        coord_reference_index=2,
+        coord_snap_alpha=0.60,
+    )
+    assert len(fused_3m.detections) == 1
+    assert fused_3m.detections[0].class_id == "plastic"
+    assert fused_3m.detections[0].box.x1 > 11.5
+    assert fused_3m.detections[0].box.x2 < 98.5
+
 
 def test_tiled_detector_merges_overlapping_windows() -> None:
     tiles = compute_tiles(1000, 800, tile_size=640, overlap=0.2)

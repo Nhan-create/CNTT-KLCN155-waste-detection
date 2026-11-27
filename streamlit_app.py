@@ -26,6 +26,7 @@ from src.app.detection_settings import (
     detector_problem,
     parse_detection_settings,
     paths_for_backend,
+    tertiary_path_for_backend,
 )
 from src.app.streamlit_results import (
     render_classification_result,
@@ -45,7 +46,8 @@ MODEL_NAMES = {
     "ssdlite": "SSDLite320 V11 (Small-Anchor)",
     "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
     "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
-    "wbf": "WBF V11 (SSDLite + YOLOv8n)",
+    "yolo11s": "YOLO11s V12 (Chính xác / Sắc nét)",
+    "wbf": "WBF V12 (SSD + YOLOv8n + YOLO11s)",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]
@@ -76,6 +78,7 @@ def cached_detector(
         settings.backend,
         settings.model_path,
         secondary_model_path=settings.secondary_model_path,
+        tertiary_model_path=settings.tertiary_model_path,
         device=settings.device,
         confidence_threshold=detector_input_threshold(settings),
         iou_threshold=settings.iou_threshold,
@@ -128,11 +131,13 @@ def main() -> None:
         )
 
     model_path, secondary_path = paths_for_backend(settings, backend)
+    tertiary_path = tertiary_path_for_backend(settings, backend)
     settings = replace(
         settings,
         backend=backend,
         model_path=model_path,
         secondary_model_path=secondary_path,
+        tertiary_model_path=tertiary_path,
         confidence_threshold=confidence,
         enable_tiling=tiling,
         enable_two_stage=two_stage,
@@ -204,6 +209,8 @@ def run_detection(settings: DetectionWebSettings, payloads: list[tuple[str, byte
     paths = [settings.model_path]
     if settings.secondary_model_path is not None:
         paths.append(settings.secondary_model_path)
+    if settings.tertiary_model_path is not None:
+        paths.append(settings.tertiary_model_path)
     if settings.enable_two_stage:
         paths.append(settings.classifier_path)
     try:

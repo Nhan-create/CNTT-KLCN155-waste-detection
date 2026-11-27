@@ -23,6 +23,7 @@ from src.app.detection_settings import (
     detector_problem,
     parse_detection_settings,
     paths_for_backend,
+    tertiary_path_for_backend,
 )
 from src.app.history import HistoryRepository
 from src.app.main_window import WasteClassifierWindow
@@ -61,6 +62,28 @@ def test_detection_settings_and_bin_guidance(tmp_path: Path) -> None:
     )
     assert detector_problem(s_settings) is None
     assert paths_for_backend(s_settings, "yolov8s") == (s_ckpt, None)
+
+    y11_ckpt = tmp_path / "yolo11s.pt"
+    y11_ckpt.touch()
+    y11_settings = parse_detection_settings(
+        ["--backend", "yolo11s", "--yolo11s-detector", str(y11_ckpt)], {}
+    )
+    assert detector_problem(y11_settings) is None
+    assert paths_for_backend(y11_settings, "yolo11s") == (y11_ckpt, None)
+
+    wbf3_settings = parse_detection_settings(
+        [
+            "--backend", "wbf",
+            "--detector", str(ckpt),
+            "--secondary-detector", str(s_ckpt),
+            "--tertiary-detector", str(y11_ckpt),
+        ],
+        {},
+    )
+    assert detector_problem(wbf3_settings) is None
+    assert paths_for_backend(wbf3_settings, "wbf") == (ckpt, s_ckpt)
+    assert tertiary_path_for_backend(wbf3_settings, "wbf") == y11_ckpt
+    assert tertiary_path_for_backend(wbf3_settings, "yolo11s") is None
 
     guidance = summarize_bin_guidance(["plastic", "battery", "biological"])
     assert len(guidance) == 3

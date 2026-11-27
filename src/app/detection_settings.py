@@ -26,6 +26,7 @@ DEFAULT_YOLOV8S_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11_s2/weights/best.
 DEFAULT_YOLOV8S_V11_S1_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11/weights/best.pt"
 DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
 DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
+DEFAULT_YOLO11S_V12_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v12/weights/best.pt"
 DEFAULT_CLASSIFIER_V11_PATH = ARTIFACTS / "v11_upgrade/mobilenetv3_v11/best_model.pt"
 DEFAULT_CLASSIFIER_V9_PATH = (
     ARTIFACTS / "autonomous_v9/task5a/E5A_5_mobilenetv3_v9_field_calibrated/best_model.pt"
@@ -58,12 +59,13 @@ DEFAULT_YOLOV8S_PATH = _first_existing(
     DEFAULT_YOLOV8S_V10_PATH,
     DEFAULT_YOLOV8S_V91_PATH,
 )
+DEFAULT_YOLO11S_PATH = DEFAULT_YOLO11S_V12_PATH
 DEFAULT_CLASSIFIER_PATH = _first_existing(
     DEFAULT_CLASSIFIER_V11_PATH,
     DEFAULT_CLASSIFIER_V9_PATH,
     DEFAULT_CLASSIFIER_PROD_PATH,
 )
-DETECTION_BACKENDS = ("ssdlite", "yolov8n", "yolov8s", "wbf")
+DETECTION_BACKENDS = ("ssdlite", "yolov8n", "yolov8s", "yolo11s", "wbf")
 
 
 @dataclass(frozen=True)
@@ -71,14 +73,16 @@ class DetectionWebSettings:
     model_path: Path = DEFAULT_SSDLITE_PATH
     backend: str = "ssdlite"
     secondary_model_path: Path | None = None
+    tertiary_model_path: Path | None = None
     yolov8s_model_path: Path = DEFAULT_YOLOV8S_PATH
+    yolo11s_model_path: Path = DEFAULT_YOLO11S_PATH
     device: str = "auto"
     confidence_threshold: float = 0.35
     iou_threshold: float = 0.55
     image_size: int | None = None
     max_detections: int = 100
-    fusion_weights: tuple[float, float] = (0.40, 0.60)
-    fusion_score_powers: tuple[float, float] = (2.2, 1.0)
+    fusion_weights: tuple[float, ...] = (0.30, 0.30, 0.40)
+    fusion_score_powers: tuple[float, ...] = (2.2, 1.0, 1.0)
     fusion_iou_threshold: float = 0.55
     fusion_input_threshold: float = 0.06
     per_class_thresholds: tuple[tuple[str, float], ...] = ()
@@ -151,14 +155,14 @@ def validate_detection_settings(settings: DetectionWebSettings) -> None:
         raise ValueError("image_size must be a positive multiple of 32")
     if settings.max_detections <= 0:
         raise ValueError("max_detections must be positive")
-    if len(settings.fusion_weights) != 2 or any(
+    if len(settings.fusion_weights) not in (2, 3) or any(
         not math.isfinite(value) or value <= 0 for value in settings.fusion_weights
     ):
-        raise ValueError("fusion_weights must contain two finite positive values")
-    if len(settings.fusion_score_powers) != 2 or any(
+        raise ValueError("fusion_weights must contain two or three finite positive values")
+    if len(settings.fusion_score_powers) not in (2, 3) or any(
         not math.isfinite(value) or value <= 0 for value in settings.fusion_score_powers
     ):
-        raise ValueError("fusion_score_powers must contain two finite positive values")
+        raise ValueError("fusion_score_powers must contain two or three finite positive values")
     if not 0.0 <= settings.fusion_iou_threshold <= 1.0:
         raise ValueError("fusion_iou_threshold must be between 0 and 1")
     if not 0.0 <= settings.fusion_input_threshold <= 1.0:
@@ -195,8 +199,12 @@ def parse_detection_settings(
     parser.add_argument("--detector", type=Path, default=env.get("WASTE_DETECTOR"))
     parser.add_argument("--secondary-detector", type=Path,
                         default=env.get("WASTE_SECONDARY_DETECTOR"))
+    parser.add_argument("--tertiary-detector", type=Path,
+                        default=env.get("WASTE_TERTIARY_DETECTOR"))
     parser.add_argument("--yolov8s-detector", type=Path,
                         default=env.get("WASTE_YOLOV8S_DETECTOR", defaults.yolov8s_model_path))
+    parser.add_argument("--yolo11s-detector", type=Path,
+                        default=env.get("WASTE_YOLO11S_DETECTOR", defaults.yolo11s_model_path))
     parser.add_argument("--classifier", type=Path,
                         default=env.get("WASTE_CLASSIFIER", defaults.classifier_path))
     parser.add_argument("--device", default=defaults.device)
@@ -232,11 +240,21 @@ def parse_detection_settings(
         default_path = DEFAULT_YOLO_PATH
     elif values.backend == "yolov8s":
         default_path = values.yolov8s_detector or DEFAULT_YOLOV8S_PATH
+    elif values.backend == "yolo11s":
+        default_path = values.yolo11s_detector or DEFAULT_YOLO11S_PATH
     else:
         default_path = DEFAULT_SSDLITE_PATH
     per_class, disabled = (), ()
     if values.thresholds:
         per_class, disabled = load_threshold_configuration(values.thresholds)
+    resolved_yolo11s = (
+        values.detector if values.backend == "yolo11s" and values.detector
+        else (values.yolo11s_detector or DEFAULT_YOLO11S_PATH)
+    )
+    resolved_tertiary = (
+        values.tertiary_detector
+        or (resolved_yolo11s if values.backend == "wbf" and resolved_yolo11s.is_file() else None)
+    )
     settings = DetectionWebSettings(
         model_path=values.detector or default_path,
         backend=values.backend,
@@ -244,10 +262,12 @@ def parse_detection_settings(
             values.secondary_detector
             or (DEFAULT_YOLO_PATH if values.backend == "wbf" else None)
         ),
+        tertiary_model_path=resolved_tertiary,
         yolov8s_model_path=(
             values.detector if values.backend == "yolov8s" and values.detector
             else (values.yolov8s_detector or DEFAULT_YOLOV8S_PATH)
         ),
+        yolo11s_model_path=resolved_yolo11s,
         device=values.device,
         confidence_threshold=values.confidence_threshold,
         iou_threshold=values.iou_threshold,
@@ -274,7 +294,13 @@ def detector_problem(settings: DetectionWebSettings) -> str | None:
     if settings.backend == "wbf" and (
         settings.secondary_model_path is None or not settings.secondary_model_path.is_file()
     ):
-        return "WBF cần trọng số của cả SSDLite320 và YOLOv8n."
+        return "WBF cần trọng số của cả SSDLite320 và YOLO."
+    if (
+        settings.backend == "wbf"
+        and settings.tertiary_model_path is not None
+        and not settings.tertiary_model_path.is_file()
+    ):
+        return f"Không tìm thấy trọng số mô hình thứ ba tại {settings.tertiary_model_path}"
     if settings.enable_two_stage and not settings.classifier_path.is_file():
         return f"Không tìm thấy trọng số MobileNetV3 tại {settings.classifier_path}"
     return None
@@ -287,10 +313,12 @@ def paths_for_backend(
         raise ValueError(f"backend must be one of {DETECTION_BACKENDS}")
     if backend == "yolov8s":
         return settings.yolov8s_model_path, None
+    if backend == "yolo11s":
+        return settings.yolo11s_model_path, None
     if settings.backend == "yolov8n":
         ssdlite_path = settings.secondary_model_path or DEFAULT_SSDLITE_PATH
         yolo_path = settings.model_path
-    elif settings.backend == "yolov8s":
+    elif settings.backend in ("yolov8s", "yolo11s"):
         ssdlite_path = DEFAULT_SSDLITE_PATH
         yolo_path = settings.secondary_model_path or DEFAULT_YOLO_PATH
     else:
@@ -299,3 +327,13 @@ def paths_for_backend(
     if backend == "yolov8n":
         return yolo_path, None
     return ssdlite_path, yolo_path if backend == "wbf" else None
+
+
+def tertiary_path_for_backend(
+    settings: DetectionWebSettings, backend: str
+) -> Path | None:
+    if backend != "wbf":
+        return None
+    if settings.tertiary_model_path is not None:
+        return settings.tertiary_model_path
+    return settings.yolo11s_model_path if settings.yolo11s_model_path.is_file() else None
