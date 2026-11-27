@@ -1,4 +1,3 @@
-# Mô tả: Bọc đối tượng detector bên dưới một khóa luồng (threading.Lock) để đảm bảo nhiều phiên truy cập trên Streamlit không gọi đồng thời vào cùng một instance mô hình PyTorch/Ultralytics.
 """Serialized access to a shared detector model."""
 
 from __future__ import annotations
@@ -23,3 +22,8 @@ class DetectionService:
     def detect(self, image: Image.Image) -> DetectionResult:
         with self._lock:
             return self.detector.detect_pil(image)
+
+    def detect_with_details(self, image: Image.Image) -> tuple[DetectionResult, tuple]:
+        with self._lock:
+            result = self.detector.detect_pil(image)
+            return result, tuple(getattr(self.detector, "last_details", ()))

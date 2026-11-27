@@ -1,4 +1,4 @@
-"""High-precision 10-class waste classifier using MobileNetV3-Large (ONNX / PyTorch)."""
+"""Phân loại 10 nhóm rác bằng MobileNetV3-Large."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from src.detection.schema import CLASS_NAMES
+from src.data.schema import CLASS_NAMES
 
 VI_LABELS = {
     "battery": "Pin / Ắc quy (Rác nguy hại)",
@@ -88,48 +88,51 @@ class MobileNetClassifier:
         if not p.is_file():
             raise FileNotFoundError(f"Classifier checkpoint not found: {p}")
 
+        self.checkpoint_path = p
+        self.checkpoint_epoch: int | None = None
         self.class_names: list[str] = list(CLASS_NAMES)
+        self.temperature: float = 1.0
         self._onnx_session = None
         self._onnx_input_name = ""
         self.model = None
         self.device = None
         self.transform = None
 
-        onnx_candidate = p.with_suffix(".onnx") if p.suffix.lower() == ".onnx" else p.parent / "mobilenetv3_large_waste.onnx"
-        if prefer_onnx and onnx_candidate.is_file():
-            try:
-                import onnxruntime as ort
+        if p.suffix.lower() == ".onnx":
+            if not prefer_onnx:
+                raise ValueError("This classifier pipeline requires a PyTorch checkpoint")
+            import onnxruntime as ort
 
-                providers = ["CPUExecutionProvider"]
-                if device in {"auto", "cuda"} and "CUDAExecutionProvider" in ort.get_available_providers():
-                    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-                self._onnx_session = ort.InferenceSession(str(onnx_candidate), providers=providers)
-                self._onnx_input_name = self._onnx_session.get_inputs()[0].name
-                return
-            except Exception:
-                self._onnx_session = None
+            providers = ["CPUExecutionProvider"]
+            if device in {"auto", "cuda"} and "CUDAExecutionProvider" in ort.get_available_providers():
+                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            self._onnx_session = ort.InferenceSession(str(p), providers=providers)
+            self._onnx_input_name = self._onnx_session.get_inputs()[0].name
+            return
 
         import torch
-        import torchvision.models as models
         from torchvision.transforms import v2
 
-        resolved_device = torch.device(
-            "cuda" if device == "cuda" or (device == "auto" and torch.cuda.is_available()) else "cpu"
-        )
-        ckpt = torch.load(p, map_location=resolved_device, weights_only=False)
-        self.class_names = list(ckpt.get("class_names", CLASS_NAMES))
-        model = models.mobilenet_v3_large(weights=None)
-        model.classifier[3] = torch.nn.Linear(model.classifier[3].in_features, len(self.class_names))
-        model.load_state_dict(ckpt["state_dict"])
-        model.to(resolved_device)
-        model.eval()
-        self.model = model
+        from src.detection.checkpoint import build_model_from_checkpoint, load_checkpoint
+        from src.detection.ssdlite import resolve_device
+
+        resolved_device = resolve_device(device)
+        checkpoint = load_checkpoint(p, torch.device("cpu"))
+        metadata = checkpoint.metadata
+        self.class_names = list(metadata.class_names)
+        self.checkpoint_epoch = metadata.epoch
+        raw_temp = metadata.training_config.get("temperature", 1.0)
+        temp_val = float(raw_temp) if isinstance(raw_temp, (int, float)) and not isinstance(raw_temp, bool) else 1.0
+        if not np.isfinite(temp_val) or temp_val <= 0.0:
+            raise ValueError(f"Invalid classifier temperature: {raw_temp}")
+        self.temperature = temp_val
+        self.model = build_model_from_checkpoint(checkpoint, resolved_device)
         self.device = resolved_device
         self.transform = v2.Compose([
-            v2.Resize((224, 224)),
+            v2.Resize((metadata.input_size, metadata.input_size)),
             v2.ToImage(),
             v2.ToDtype(torch.float32, scale=True),
-            v2.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+            v2.Normalize(**metadata.normalization),
         ])
 
     def _predict_probabilities(self, rgb: Image.Image) -> np.ndarray:
@@ -146,7 +149,7 @@ class MobileNetClassifier:
 
         tensor = self.transform(rgb).unsqueeze(0).to(self.device)
         with torch.inference_mode():
-            out = self.model(tensor)
+            out = self.model(tensor) / self.temperature
             return torch.softmax(out, dim=1)[0].cpu().numpy()
 
     def classify_pil(self, image: Image.Image) -> ClassificationOutput:

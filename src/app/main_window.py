@@ -1,4 +1,3 @@
-# Mô tả: Cài đặt cửa sổ chính WasteClassifierWindow của ứng dụng Desktop PyQt5: quản lý nút chọn ảnh, bật/tắt camera, hiển thị kết quả Top-1/Top-3 và bảng lịch sử phân loại.
 """PyQt5 desktop composition for static-image and webcam classification."""
 
 from __future__ import annotations
@@ -252,9 +251,13 @@ class WasteClassifierWindow(QMainWindow):
         camera_worker = self._camera_worker
         if camera_worker is not None and camera_worker.isRunning():
             camera_worker.stop()
-            camera_worker.wait(1500)
+            if not camera_worker.wait(1500):
+                event.ignore()
+                return
         image_worker = self._image_worker
         if image_worker is not None and image_worker.isRunning():
             image_worker.requestInterruption()
-            image_worker.wait(1500)
+            if not image_worker.wait(1500):
+                event.ignore()
+                return
         event.accept()

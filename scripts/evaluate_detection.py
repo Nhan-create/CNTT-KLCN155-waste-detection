@@ -1,4 +1,4 @@
-"""Evaluate the application detection pipeline on a fingerprinted real split."""
+"""Evaluate detection on the validation or test split."""
 
 from __future__ import annotations
 

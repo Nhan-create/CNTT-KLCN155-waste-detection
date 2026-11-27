@@ -9,7 +9,9 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 from tempfile import TemporaryDirectory
+import time
 
 from PIL import Image, ImageOps
 import yaml
@@ -62,7 +64,7 @@ def _split_images(source: Path, split: str, splits_source: Path | None) -> list[
     image_dir = source / "images" / split
     manifest = (splits_source or source / "splits") / f"{split}.txt"
     if splits_source is not None and not manifest.is_file():
-        raise ValueError(f"Missing authoritative split manifest: {manifest}")
+        raise ValueError(f"Missing split manifest: {manifest}")
     if manifest.is_file():
         images = [(manifest.parent / line.strip()).resolve()
                   for line in manifest.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
@@ -131,12 +133,12 @@ def _apply_training_review(inspected_splits: dict, review_path: Path | None) -> 
             if action == "exclude_train":
                 image = str(Path(entry["image"]).resolve())
                 if image not in originals or any(row["image"] == image for row in quarantined):
-                    raise ValueError(f"Quarantine image must occur once in authoritative training split: {image}")
+                    raise ValueError(f"Quarantine image must occur once in training split: {image}")
                 quarantined.append({**entry, "image": image})
                 continue
             parent_image = str(Path(entry["parent_image"]).resolve())
             if parent_image not in originals or any(row["image"] == parent_image for row in quarantined):
-                raise ValueError(f"Background crop requires a retained authoritative training parent: {parent_image}")
+                raise ValueError(f"Background crop requires a retained training image: {parent_image}")
             parent, parent_labels = originals[parent_image]
             image, label = Path(entry["image"]).resolve(), Path(entry["labels"]).resolve()
             canonical_label = image.parents[2] / "labels" / image.parent.name / image.with_suffix(".txt").name
@@ -276,7 +278,9 @@ def prepare_detection_manifest(
                 "source": str(source), "splits": splits, "fingerprint": _fingerprint(splits),
                 "counts": counts, "audit": audit}
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as temporary:
+    with TemporaryDirectory(
+        prefix=f".{output.name}-", dir=output.parent, ignore_cleanup_errors=True
+    ) as temporary:
         staging = Path(temporary) / "prepared"
         staging.mkdir()
         for label in generated_labels:
@@ -292,12 +296,20 @@ def prepare_detection_manifest(
             (staging / name).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         if output.exists():
             raise FileExistsError(f"Output already exists: {output}")
-        staging.rename(output)
+        for attempt in range(5):
+            try:
+                staging.rename(output)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    shutil.copytree(staging, output)
+                else:
+                    time.sleep(0.05 * (attempt + 1))
     return manifest
 
 
 def load_detection_manifest(path: Path, *, verify_files: bool = True) -> dict:
-    """Read a manifest and fail if its split contract or recorded input bytes changed."""
+    """Load the split manifest and verify the listed files."""
     manifest = json.loads(Path(path).read_text(encoding="utf-8"))
     if manifest.get("format_version") != 1 or tuple(manifest.get("class_names", ())) != DETECTION_CLASS_NAMES:
         raise ValueError("Invalid detection manifest version or class order")

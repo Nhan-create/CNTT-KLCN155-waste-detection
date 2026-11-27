@@ -1,4 +1,3 @@
-# Mô tả: Cung cấp các hàm sinh mã HTML/CSS và favicon trong suốt giúp giao diện Streamlit hiển thị đồng nhất, rõ ràng.
 """Text-only presentation primitives for the Streamlit frontend."""
 
 from __future__ import annotations
@@ -260,23 +259,48 @@ h2, h3 {
   background: #f0f9ff !important;
   border: 1.5px solid #1b4d6b !important;
   border-radius: 6px !important;
-  padding: 10px 14px !important;
+  padding: 10px 10px !important;
+  height: 100% !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
 }
+[data-testid="stMetric"] > div {
+  width: 100% !important;
+}
+[data-testid="stMetricLabel"],
+[data-testid="stMetricLabel"] > div,
+[data-testid="stMetricLabel"] [data-testid="stMarkdownContainer"],
 [data-testid="stMetricLabel"] p {
   color: #475569 !important;
   font-weight: 600 !important;
-  font-size: 0.88rem !important;
-}
-[data-testid="stMetricValue"],
-[data-testid="stMetricValue"] > div {
-  color: #15803d !important;
-  font-family: "Times New Roman", Georgia, serif !important;
-  font-weight: 700 !important;
-  font-size: 1.22rem !important;
+  font-size: 0.82rem !important;
   white-space: normal !important;
   overflow: visible !important;
   text-overflow: unset !important;
+  overflow-wrap: break-word !important;
+  word-break: break-word !important;
+  line-height: 1.3 !important;
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+[data-testid="stMetricValue"],
+[data-testid="stMetricValue"] > div,
+[data-testid="stMetricValue"] [data-testid="stMarkdownContainer"],
+[data-testid="stMetricValue"] p {
+  color: #15803d !important;
+  font-family: "Times New Roman", Georgia, serif !important;
+  font-weight: 700 !important;
+  font-size: 1.08rem !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  overflow-wrap: break-word !important;
+  word-break: break-word !important;
   line-height: 1.25 !important;
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
 }
 
 /* Nút bấm chính và nút tải xuống */

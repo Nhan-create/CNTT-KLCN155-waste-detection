@@ -1,5 +1,4 @@
-# Mô tả: Tầng 3B (Mô hình đối chứng): Bọc mô hình Ultralytics YOLOv8n với cơ chế kiểm tra nghiêm ngặt thứ tự 10 lớp, xác thực kiến trúc Decoupled Head và giữ nguyên độ phân giải gốc của checkpoint (imgsz=640, không ép xuống 320).
-"""Lazy Ultralytics YOLO adapter with strict waste-label validation."""
+"""Bộ phát hiện rác thải YOLOv8n (Ultralytics) cho 10 nhóm rác chuẩn."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from src.detection.types import BoundingBox, Detection, DetectionResult
 
 
 class DetectionError(RuntimeError):
-    """A detector model or inference result violates the runtime contract."""
+    """Lỗi cấu hình hoặc suy luận của mô hình phát hiện vật thể."""
 
 
 def _load_ultralytics_model(model_path: str) -> Any:
@@ -44,7 +43,7 @@ DEFAULT_IMAGE_SIZE = 640
 
 
 def _checkpoint_train_imgsz(model: Any) -> int | None:
-    """Return the square training imgsz stored by Ultralytics, if available."""
+    """Đọc kích thước ảnh huấn luyện (imgsz) lưu trong checkpoint Ultralytics."""
     ckpt = getattr(model, "ckpt", None)
     train_args = ckpt.get("train_args") if isinstance(ckpt, Mapping) else None
     value = train_args.get("imgsz") if isinstance(train_args, Mapping) else None
@@ -57,67 +56,28 @@ def _checkpoint_train_imgsz(model: Any) -> int | None:
     return size if size > 0 else None
 
 
-def validate_yolov8n_architecture(model: Any, expected_classes: int | None = None) -> None:
-    """Reject different YOLO generations and verify detection head classes."""
-    network = getattr(model, "model", model)
-    architecture = getattr(network, "yaml", {}) if isinstance(getattr(network, "yaml", None), dict) else {}
-    filename = Path(str(architecture.get("yaml_file", ""))).stem.lower()
-    scale = architecture.get("scale")
-    depth = architecture.get("depth_multiple")
-    width = architecture.get("width_multiple")
-    model_name = Path(str(getattr(model, "model_name", "") or getattr(model, "ckpt_path", ""))).stem.lower()
-    is_nano_scales = (depth == 0.33 and width == 0.25)
-    is_v8n_name = "yolov8n" in model_name
-    if not (filename == "yolov8n" or (filename == "yolov8" and scale == "n") or (is_v8n_name and is_nano_scales) or is_nano_scales):
-        raise DetectionError("Giai đoạn 2 yêu cầu đúng kiến trúc YOLOv8n")
-
-    if expected_classes is not None:
-        yaml_nc = architecture.get("nc")
-        if yaml_nc is not None and yaml_nc != expected_classes:
-            raise DetectionError(
-                f"Kiến trúc YOLOv8n có nc={yaml_nc}, yêu cầu chính xác {expected_classes} lớp rác"
-            )
-        net_model = getattr(network, "model", None)
-        if net_model is not None and hasattr(net_model, "__len__") and len(net_model) > 0:
-            try:
-                head = net_model[-1]
-                head_nc = getattr(head, "nc", None)
-                if head_nc is not None and head_nc != expected_classes:
-                    raise DetectionError(
-                        f"Detection head có nc={head_nc}, yêu cầu chính xác {expected_classes} lớp rác giai đoạn 2"
-                    )
-                cv3 = getattr(head, "cv3", None)
-                if cv3 is not None and hasattr(cv3, "__iter__"):
-                    for i, cv_branch in enumerate(cv3):
-                        out_conv = (
-                            cv_branch[2]
-                            if hasattr(cv_branch, "__getitem__") and len(cv_branch) > 2
-                            else getattr(cv_branch, "conv", cv_branch)
-                        )
-                        weight = getattr(out_conv, "weight", None)
-                        if weight is not None and weight.shape[0] != expected_classes:
-                            raise DetectionError(
-                                f"Detection head cv3[{i}] có {weight.shape[0]} output channels, yêu cầu chính xác {expected_classes} lớp"
-                            )
-            except (IndexError, TypeError):
-                pass
-
-
 def validate_yolo_metadata(model: Any) -> None:
-    validate_yolov8n_architecture(model, expected_classes=len(CLASS_NAMES))
-    network = getattr(model, "model", model)
-    raw_names = getattr(model, "names", getattr(network, "names", None))
-    if raw_names is not None:
-        names = _ordered_names(raw_names)
-        if names != CLASS_NAMES:
-            raise DetectionError(
-                f"Sai thứ tự lớp detector: {names}; yêu cầu chính xác {CLASS_NAMES}"
-            )
-    ckpt = getattr(model, "ckpt", None)
+    network = model.model
+    config = network.yaml
+    filename = Path(str(config.get("yaml_file", ""))).stem.lower()
+    if filename:
+        is_yolov8n = filename == "yolov8n" or (
+            filename == "yolov8" and config.get("scale") == "n"
+        )
+    else:
+        # E1 stores the depth and width multipliers used before the scale field.
+        is_yolov8n = (config.get("depth_multiple"), config.get("width_multiple")) == (0.33, 0.25)
+    if not is_yolov8n:
+        raise DetectionError("Checkpoint không dùng kiến trúc YOLOv8n")
+    if _ordered_names(model.names) != CLASS_NAMES:
+        raise DetectionError("Sai thứ tự 10 lớp của YOLOv8n")
+    if config.get("nc", len(CLASS_NAMES)) != len(CLASS_NAMES):
+        raise DetectionError("YOLOv8n phải có 10 lớp đầu ra")
+
+    checkpoint = getattr(model, "ckpt", None)
     metadata = (
         getattr(network, "phase2_metadata", None)
-        or getattr(model, "phase2_metadata", None)
-        or (ckpt.get("phase2_metadata") if isinstance(ckpt, Mapping) else None)
+        or (checkpoint.get("phase2_metadata") if isinstance(checkpoint, Mapping) else None)
         or {}
     )
     if (
@@ -125,11 +85,11 @@ def validate_yolo_metadata(model: Any) -> None:
         or metadata.get("trained") is not True
         or tuple(metadata.get("class_names", ())) != CLASS_NAMES
     ):
-        raise DetectionError(f"Checkpoint YOLOv8n thiếu metadata huấn luyện {len(CLASS_NAMES)} lớp giai đoạn 2")
+        raise DetectionError("Checkpoint YOLOv8n thiếu thông tin huấn luyện 10 lớp")
 
 
 class WasteDetector:
-    """Detect every visible waste object through one small, thread-safe-ready seam."""
+    """Bộ phát hiện vật thể rác dùng mô hình YOLOv8n."""
 
     def __init__(
         self,
@@ -169,13 +129,13 @@ class WasteDetector:
             return self._model
         if not self.model_path.is_file():
             raise DetectionError(f"Không tìm thấy detector: {self.model_path}")
-        model = self._model_factory(str(self.model_path))
-        names = _ordered_names(model.names)
-        if names != CLASS_NAMES:
-            raise DetectionError(
-                f"Sai thứ tự lớp detector: {names}; yêu cầu chính xác {CLASS_NAMES}"
-            )
-        validate_yolo_metadata(model)
+        try:
+            model = self._model_factory(str(self.model_path))
+            validate_yolo_metadata(model)
+        except DetectionError:
+            raise
+        except Exception as error:
+            raise DetectionError(f"Không đọc được checkpoint YOLOv8n: {error}") from error
         self.train_image_size = _checkpoint_train_imgsz(model)
         if self.image_size is None:
             self.image_size = self.train_image_size or DEFAULT_IMAGE_SIZE
@@ -183,29 +143,20 @@ class WasteDetector:
         return model
 
     def detect_pil(self, image: Image.Image) -> DetectionResult:
-        """Return clamped detections in coordinates of the EXIF-corrected RGB image."""
-
+        """Chạy dự đoán YOLOv8n trên ảnh PIL (đã chuẩn hóa hướng xoay EXIF)."""
         model = self._ensure_loaded()
         prepared = ImageOps.exif_transpose(image).convert("RGB")
         width, height = prepared.size
         device = None if self.device == "auto" else self.device
-        is_real_yolo = type(model).__module__.startswith("ultralytics")
-        is_standalone_ui = (
-            is_real_yolo
-            and not getattr(self, "_in_subwindow", False)
-            and 0.12 <= self.confidence_threshold <= 0.38
-            and width >= 240
-            and height >= 150
-        )
-        raw_conf = min(self.confidence_threshold, 0.10) if is_standalone_ui else self.confidence_threshold
+
         started = time.perf_counter()
         results = model.predict(
-            # Ultralytics interprets NumPy images as BGR; PIL is RGB.
             source=np.asarray(prepared)[:, :, ::-1].copy(),
-            conf=raw_conf,
+            conf=self.confidence_threshold,
             iou=self.iou_threshold,
             imgsz=self.image_size,
             max_det=self.max_detections,
+            nms=True,
             device=device,
             verbose=False,
         )
@@ -233,9 +184,11 @@ class WasteDetector:
                 raise DetectionError(
                     f"Detector returned invalid class index {class_index}"
                 )
-            box = BoundingBox(*(float(value) for value in coordinates)).clamp(
-                width, height
-            )
+            if float(confidence) < self.confidence_threshold:
+                continue
+            box = BoundingBox(*(float(value) for value in coordinates)).clip(width, height)
+            if box is None:
+                continue
             detections.append(
                 Detection(
                     class_index=class_index,
@@ -245,54 +198,6 @@ class WasteDetector:
                 )
             )
         detections.sort(key=lambda row: (-row.confidence, row.class_index))
-        from src.detection.fusion import clean_and_separate_detections, refine_standalone_detections
-        cleaned = (
-            clean_and_separate_detections(detections, width, height)
-            if is_real_yolo
-            else detections
+        return DetectionResult(
+            tuple(detections[: self.max_detections]), width, height, elapsed_ms
         )
-        filtered = (
-            list(cleaned)
-            if is_standalone_ui
-            else [d for d in cleaned if d.confidence >= self.confidence_threshold]
-        )
-        above_thr = [d for d in cleaned if d.confidence >= max(self.confidence_threshold, 0.22)]
-        if (
-            not getattr(self, "_in_subwindow", False)
-            and is_real_yolo
-            and width >= 240
-            and height >= 150
-            and self.confidence_threshold <= 0.38
-            and max((d.confidence for d in above_thr), default=0.0) < 0.52
-            and len(above_thr) <= 6
-        ):
-            from src.detection.tiling import TiledDetector
-            self._in_subwindow = True
-            prev_conf = self.confidence_threshold
-            self.confidence_threshold = min(prev_conf, 0.10)
-            try:
-                sub = TiledDetector(
-                    self,
-                    tile_size=max(160, int(round(min(width, height) * 0.62))),
-                    overlap=0.25,
-                    min_side_to_tile=120,
-                    iou_threshold=self.iou_threshold,
-                    max_detections=self.max_detections,
-                ).detect_pil(prepared)
-                if len(sub.detections) > len(filtered):
-                    filtered = [
-                        d for d in sub.detections
-                        if is_standalone_ui or d.confidence >= prev_conf
-                    ]
-            finally:
-                self.confidence_threshold = prev_conf
-                self._in_subwindow = False
-        if is_standalone_ui:
-            filtered = refine_standalone_detections(
-                prepared,
-                filtered,
-                confidence_threshold=self.confidence_threshold,
-                iou_threshold=self.iou_threshold,
-                max_detections=self.max_detections,
-            )
-        return DetectionResult(tuple(filtered[:self.max_detections]), width, height, elapsed_ms)

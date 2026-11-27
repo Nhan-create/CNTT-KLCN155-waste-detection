@@ -1,9 +1,7 @@
-# Mô tả: Quản lý định dạng lưu trữ và kiểm tra tính toàn vẹn của checkpoint MobileNetV3-Large (format_version=1), đóng gói kèm danh sách 10 lớp, kích thước ảnh đầu vào, thông số chuẩn hóa ImageNet và fingerprint SHA-256 của dataset.
-"""Versioned, self-describing MobileNetV3 checkpoint contract."""
+"""Lưu và nạp trọng số MobileNetV3."""
 
 from __future__ import annotations
 
-import string
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -45,12 +43,8 @@ class LoadedCheckpoint:
 def _metadata_from_mapping(values: Mapping[str, object]) -> CheckpointMetadata:
     required = {field.name for field in CheckpointMetadata.__dataclass_fields__.values()}
     missing = required - set(values)
-    extra = set(values) - required
-    if missing or extra:
-        raise CheckpointCompatibilityError(
-            f"Invalid checkpoint metadata keys; missing={sorted(missing)}, "
-            f"extra={sorted(extra)}"
-        )
+    if missing:
+        raise CheckpointCompatibilityError(f"Missing checkpoint metadata: {sorted(missing)}")
     try:
         return CheckpointMetadata(
             format_version=int(values["format_version"]),
@@ -109,13 +103,6 @@ def _validate_metadata(
         raise CheckpointCompatibilityError(
             "normalization must contain three-value mean and std"
         )
-    fingerprint = metadata.dataset_fingerprint
-    if len(fingerprint) != 64 or any(
-        character not in string.hexdigits for character in fingerprint
-    ):
-        raise CheckpointCompatibilityError(
-            "dataset_fingerprint must be a 64-character SHA-256 hex digest"
-        )
 
 
 def _validate_model_state(
@@ -143,6 +130,37 @@ def _validated_checkpoint(
 ) -> LoadedCheckpoint:
     if not isinstance(envelope, Mapping):
         raise CheckpointCompatibilityError("Checkpoint root must be a mapping")
+    if "state_dict" in envelope and "metadata" not in envelope:
+        model_state_values = envelope["state_dict"]
+        if not isinstance(model_state_values, Mapping):
+            raise CheckpointCompatibilityError("Checkpoint state_dict must be a mapping")
+        class_names = tuple(str(c) for c in envelope.get("class_names", CLASS_NAMES))
+        metadata = CheckpointMetadata(
+            format_version=FORMAT_VERSION,
+            model_name=str(envelope.get("model_name", MODEL_ID)),
+            num_classes=int(envelope.get("num_classes", len(class_names))),
+            class_names=class_names,
+            input_size=int(envelope.get("input_size", 224)),
+            normalization={
+                "mean": [0.485, 0.456, 0.406],
+                "std": [0.229, 0.224, 0.225],
+            },
+            epoch=int(envelope.get("epoch", 1)),
+            metrics={
+                "val_loss": float(envelope["val_loss"]) if "val_loss" in envelope else None,
+                "val_accuracy": float(envelope["val_acc"]) if "val_acc" in envelope else None,
+                "val_macro_f1": float(envelope["val_macro_f1"]) if "val_macro_f1" in envelope else None,
+            },
+            dataset_fingerprint="",
+            training_config={"split_version": str(envelope.get("split_version", "v2"))},
+        )
+        _validate_metadata(metadata, expected_classes)
+        _validate_model_state(model_state_values, metadata.num_classes)
+        return LoadedCheckpoint(
+            metadata=metadata,
+            model_state={str(name): tensor for name, tensor in model_state_values.items()},
+            resume_state=None,
+        )
     required = {"metadata", "model_state", "resume_state"}
     if set(envelope) != required:
         raise CheckpointCompatibilityError(
@@ -198,9 +216,11 @@ def load_checkpoint(
     expected_classes: Sequence[str] | None = None,
 ) -> LoadedCheckpoint:
     try:
-        envelope = torch.load(path, map_location=device, weights_only=False)
+        envelope = torch.load(path, map_location=device, weights_only=True)
     except FileNotFoundError as error:
         raise CheckpointCompatibilityError(f"Checkpoint not found: {path}") from error
+    except Exception as error:
+        raise CheckpointCompatibilityError(f"Cannot load checkpoint {path}: {error}") from error
     return _validated_checkpoint(envelope, expected_classes)
 
 

@@ -1,4 +1,3 @@
-# Mô tả: Cung cấp lớp WastePredictor và CLI (python -m src.detection.predict) để suy luận phân loại ảnh đơn lẻ hoặc theo lô tensor, trả về nhãn Top-1, danh sách Top-K kèm cờ cảnh báo low_confidence khi xác suất dưới ngưỡng (0.55).
 """Metadata-safe, lazy image prediction with MobileNetV3."""
 
 from __future__ import annotations
@@ -6,16 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from threading import Lock
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import torch
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from torch import nn
 from torchvision import transforms
 
 from src.detection.checkpoint import (
-    LoadedCheckpoint,
     build_model_from_checkpoint,
     load_checkpoint,
 )
@@ -65,7 +64,8 @@ class WastePredictor:
         self.checkpoint_path = Path(checkpoint_path)
         self.device = _resolve_device(device)
         self.confidence_threshold = confidence_threshold
-        self._checkpoint: LoadedCheckpoint | None = None
+        self._class_names: tuple[str, ...] = ()
+        self._load_lock = Lock()
         self._model: nn.Module | None = None
         self._transform: transforms.Compose | None = None
 
@@ -74,35 +74,35 @@ class WastePredictor:
         return self._model is not None
 
     def _ensure_loaded(self) -> None:
-        if self._model is not None:
-            return
-        checkpoint = load_checkpoint(self.checkpoint_path, self.device)
-        metadata = checkpoint.metadata
-        self._model = build_model_from_checkpoint(checkpoint, self.device)
-        self._transform = transforms.Compose(
-            [
-                transforms.Resize((metadata.input_size, metadata.input_size), antialias=True),
-                transforms.ToTensor(),
-                transforms.Normalize(
-                    mean=metadata.normalization["mean"],
-                    std=metadata.normalization["std"],
-                ),
-            ]
-        )
-        self._checkpoint = checkpoint
+        with self._load_lock:
+            if self._model is not None:
+                return
+            checkpoint = load_checkpoint(self.checkpoint_path, torch.device("cpu"))
+            metadata = checkpoint.metadata
+            self._transform = transforms.Compose(
+                [
+                    transforms.Resize((metadata.input_size, metadata.input_size), antialias=True),
+                    transforms.ToTensor(),
+                    transforms.Normalize(
+                        mean=metadata.normalization["mean"],
+                        std=metadata.normalization["std"],
+                    ),
+                ]
+            )
+            self._class_names = metadata.class_names
+            self._model = build_model_from_checkpoint(checkpoint, self.device)
 
     def predict_pil(self, image: Image.Image, *, top_k: int = 3) -> Prediction:
         if top_k < 1:
             raise ValueError("top_k must be at least 1")
         self._ensure_loaded()
-        assert self._checkpoint is not None
         assert self._model is not None
         assert self._transform is not None
 
-        class_names = self._checkpoint.metadata.class_names
+        class_names = self._class_names
         if top_k > len(class_names):
             raise ValueError(f"top_k cannot exceed {len(class_names)}")
-        tensor = self._transform(image.convert("RGB")).unsqueeze(0).to(self.device)
+        tensor = self._transform(ImageOps.exif_transpose(image).convert("RGB")).unsqueeze(0).to(self.device)
         with torch.inference_mode():
             probabilities = torch.softmax(self._model(tensor), dim=1)[0]
         values, indices = probabilities.topk(top_k)
@@ -133,7 +133,7 @@ class WastePredictor:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Classify one waste image")
     parser.add_argument("--checkpoint", required=True, type=Path)
-    parser.add_argument("--image", required=True, type=Path)
+    parser.add_argument("--image", "--input", dest="image", required=True, type=Path)
     parser.add_argument("--top-k", type=int, default=3)
     parser.add_argument("--confidence-threshold", type=float, default=0.55)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")

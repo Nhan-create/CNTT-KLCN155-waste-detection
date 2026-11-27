@@ -40,71 +40,23 @@ env/
 *.sln
 *.swp
 
-# Datasets and large data folders (root-anchored so src/data and tests/data stay tracked)
-/data/raw/
-/data/processed/
-/data/processed_v2/
-/data/interim/
-/data/sources/
-/data/detection/
-/data/detection_*/
-/data/detection_sandbox/
-/data/detection_agnostic/
-/data/detection_pilot_v3/
-/data/detection_upgrade_v3_pilot/
-/data/detection_v3_candidate/
-/data/acquisition_staging/
-/data/audit/*_raw.json
+# Dữ liệu, kết quả thí nghiệm và thư mục đóng gói
+/data/
+/reports/
+/CNTT-KLCN155_HuynhThiChauLan/
+/CNTT-KLCN155_BaoCao_KLCN*.pptx
 /Ultralytics/
 
-# Generated per-version metadata; keep the reviewed mapping source of truth.
-/data/metadata/*/
-!/data/metadata/label_mapping.csv
-
-# Models, reports, history databases, and generated archives
-/artifacts/*
+# Chỉ đưa năm checkpoint của ứng dụng vào Git
+/artifacts/**
+!/artifacts/**/
 *.pt
 *.pth
-# Keep official default trained checkpoints tracked for immediate use after git clone
-!/artifacts/official_run/
-/artifacts/official_run/*
 !/artifacts/official_run/best_model.pt
-!/artifacts/part02/
-/artifacts/part02/*
-!/artifacts/part02/runtime_optimization/
-/artifacts/part02/runtime_optimization/*
-!/artifacts/part02/runtime_optimization/mobilenetv3_large_waste.onnx
-!/artifacts/detection_v4_expanded/
-/artifacts/detection_v4_expanded/*
-!/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/
-/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/*
-!/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/weights/
-/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/weights/*
-!/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt
-!/artifacts/detection_v4_expanded/E4_yolov8n_10cls/
-/artifacts/detection_v4_expanded/E4_yolov8n_10cls/*
-!/artifacts/detection_v4_expanded/E4_yolov8n_10cls/weights/
-/artifacts/detection_v4_expanded/E4_yolov8n_10cls/weights/*
-!/artifacts/detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt
-!/artifacts/detection_v2/
-/artifacts/detection_v2/*
-!/artifacts/detection_v2/E2_ssdlite320_10cls/
-/artifacts/detection_v2/E2_ssdlite320_10cls/*
-!/artifacts/detection_v2/E2_ssdlite320_10cls/weights/
-/artifacts/detection_v2/E2_ssdlite320_10cls/weights/*
-!/artifacts/detection_v2/E2_ssdlite320_10cls/weights/best.pt
-!/artifacts/detection_v2/E1_yolov8n_10cls/
-/artifacts/detection_v2/E1_yolov8n_10cls/*
-!/artifacts/detection_v2/E1_yolov8n_10cls/weights/
-/artifacts/detection_v2/E1_yolov8n_10cls/weights/*
 !/artifacts/detection_v2/E1_yolov8n_10cls/weights/best.pt
-!/artifacts/ssdlite320_v5_real_clean_20261106/
-/artifacts/ssdlite320_v5_real_clean_20261106/*
-!/artifacts/ssdlite320_v5_real_clean_20261106/SSDLite320_v5_real_clean_20261106/
-/artifacts/ssdlite320_v5_real_clean_20261106/SSDLite320_v5_real_clean_20261106/*
-!/artifacts/ssdlite320_v5_real_clean_20261106/SSDLite320_v5_real_clean_20261106/weights/
-/artifacts/ssdlite320_v5_real_clean_20261106/SSDLite320_v5_real_clean_20261106/weights/*
-!/artifacts/ssdlite320_v5_real_clean_20261106/SSDLite320_v5_real_clean_20261106/weights/best.pt
+!/artifacts/detection_v2/E2_ssdlite320_10cls/weights/best.pt
+!/artifacts/detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt
+!/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt
 *.sqlite3*
 *.zip
 *.tar
@@ -122,18 +74,6 @@ env/
 /test_*.png
 /index.html
 /CNTT-KLCN155_BaoCao_KLCN*.docx
-/reports/**/*.jpg
-/reports/**/*.jpeg
-/reports/**/*.png
-/reports/**/*.webp
-!/reports/figures/*.png
-/reports/exports/
-/reports/gd04_root_cause_independent_audit/
-/reports/gd04_pm_review_remediation_20261101/qa_fresh_inference/raw_predictions/
-/reports/code_refactor/tmp_*/
-/reports/code_refactor/baseline_*/
-/reports/code_refactor/inference_*.json
-/reports/qa_acceptance/*_predictions_*.json
 
 # Authentication material must stay outside the repository
 kaggle.json

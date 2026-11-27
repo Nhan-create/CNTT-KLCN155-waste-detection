@@ -1,21 +1,10 @@
-# Mô tả: Khóa thứ tự 10 lớp phát hiện chuẩn (0: battery ➔ 9: trash) và ánh xạ tên nhãn từ các bộ dữ liệu nguồn mở (TACO, Mendeley, Roboflow, OpenImages) về 10 lớp chuẩn.
-"""Phase-two detection labels, deliberately separate from classification labels."""
+"""Danh mục lớp và ánh xạ nhãn dữ liệu phát hiện."""
 
 from __future__ import annotations
 
-DETECTION_CLASS_NAMES = (
-    "battery",
-    "biological",
-    "cardboard",
-    "clothes",
-    "glass",
-    "metal",
-    "paper",
-    "plastic",
-    "shoes",
-    "trash",
-)
-CLASS_NAMES = DETECTION_CLASS_NAMES
+from src.data.schema import CLASS_NAMES
+
+DETECTION_CLASS_NAMES = CLASS_NAMES
 DETECTION_CLASS_NAMES_VI = (
     "Pin / Ắc quy",
     "Rác sinh học / Hữu cơ",
@@ -64,7 +53,7 @@ class DetectionDatasetError(RuntimeError):
 
 
 def map_source_label(source_dataset: str, original_label: str, *, manual_class: str = "", reviewer: str = "") -> str:
-    """Map material semantics only; this never creates bounding boxes."""
+    """Đổi nhãn từ bộ dữ liệu nguồn sang danh mục 10 lớp."""
     source = source_dataset.strip().lower().replace("-", "_")
     label = original_label.strip().lower().replace("-", "_")
     source = {"vn_trash_classification": "vn_trash", "garbage_classification_v2": "garbage_v2"}.get(source, source)

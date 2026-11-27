@@ -1,5 +1,4 @@
-# Mô tả: Làm mượt vị trí và điểm số khung bao giữa các khung hình liên tiếp bằng trung bình trượt hàm mũ (EMA) và khớp IoU tham lam.
-"""Light temporal stabilization for real-time detection boxes."""
+"""Light temporal stabilization for real-time detection boxes without frame double-counting."""
 
 from __future__ import annotations
 
@@ -31,12 +30,13 @@ def _blend_box(
 
 @dataclass
 class _Track:
+    track_id: int
     detection: Detection
     missed: int = 0
 
 
 class TemporalDetectionSmoother:
-    """Associate same-class boxes by IoU and smooth short camera jitter."""
+    """Associate same-class boxes by IoU, smooth jitter, and track unique stream instances."""
 
     def __init__(
         self,
@@ -55,9 +55,23 @@ class TemporalDetectionSmoother:
         self.smoothing_alpha = smoothing_alpha
         self.max_missed = max_missed
         self._tracks: list[_Track] = []
+        self._next_track_id: int = 0
+
+    @property
+    def active_track_count(self) -> int:
+        return len(self._tracks)
+
+    @property
+    def unique_track_count(self) -> int:
+        return self._next_track_id
 
     def reset(self) -> None:
         self._tracks.clear()
+        self._next_track_id = 0
+
+    def _allocate_track_id(self) -> int:
+        self._next_track_id += 1
+        return self._next_track_id
 
     def update(self, result: DetectionResult) -> DetectionResult:
         unmatched_tracks = set(range(len(self._tracks)))
@@ -70,7 +84,8 @@ class TemporalDetectionSmoother:
             ]
             best_iou, best_index = max(candidates, default=(0.0, -1))
             if best_index >= 0 and best_iou >= self.iou_threshold:
-                previous = self._tracks[best_index].detection
+                matched_track = self._tracks[best_index]
+                previous = matched_track.detection
                 unmatched_tracks.remove(best_index)
                 alpha = self.smoothing_alpha
                 detection = Detection(
@@ -80,9 +95,9 @@ class TemporalDetectionSmoother:
                     + incoming.confidence * alpha,
                     box=_blend_box(previous.box, incoming.box, alpha),
                 )
-                updated.append(_Track(detection))
+                updated.append(_Track(matched_track.track_id, detection))
             else:
-                updated.append(_Track(incoming))
+                updated.append(_Track(self._allocate_track_id(), incoming))
 
         incoming_detections = tuple(result.detections)
         for index in unmatched_tracks:

@@ -1,4 +1,3 @@
-# Mô tả: Các lớp worker chạy trên luồng nền (QThread / QObject) của PyQt5 để đọc khung hình OpenCV và chạy suy luận mô hình mà không làm đơ giao diện chính.
 """Qt workers that keep model inference and camera I/O off the UI thread."""
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from typing import Protocol
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from src.detection.predict import Prediction
@@ -50,7 +49,7 @@ class ImageInferenceWorker(QThread):
         try:
             with Image.open(self.image_path) as image:
                 image.load()
-                rgb = image.convert("RGB")
+                rgb = ImageOps.exif_transpose(image).convert("RGB")
                 prediction = self.predictor.predict_pil(rgb, top_k=3)
                 self.result_ready.emit(
                     FramePrediction(

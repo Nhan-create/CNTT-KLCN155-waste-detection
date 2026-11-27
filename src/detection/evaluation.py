@@ -37,9 +37,9 @@ def pipeline_identity(settings) -> dict:
             name: getattr(settings, name)
             for name in (
                 "backend", "iou_threshold", "image_size", "max_detections",
-                "enable_tiling", "tile_size", "tile_overlap", "tiling_min_side",
+                "enable_tiling", "tile_size", "tile_overlap",
                 "enable_two_stage", "two_stage_scoring_mode", "two_stage_padding",
-                "two_stage_blend_weight", "two_stage_min_proposal_gate",
+                "two_stage_blend_weight",
                 "two_stage_proposal_threshold", "fusion_weights",
                 "fusion_iou_threshold", "fusion_input_threshold",
             )

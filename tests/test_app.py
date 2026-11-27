@@ -1,0 +1,116 @@
+"""Kiểm thử các dịch vụ ứng dụng: SQLite HistoryRepository, cấu hình phát hiện và xuất kết quả."""
+
+from __future__ import annotations
+
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+
+from src.app.classifier_service import summarize_bin_guidance
+from src.app.detection_logic import (
+    analyze_image_file,
+    archive_annotated_images,
+    count_rows,
+    detection_rows,
+)
+from src.app.detection_service import DetectionService
+from src.app.detection_settings import (
+    DEFAULT_CLASSIFIER_PATH,
+    detector_problem,
+    parse_detection_settings,
+    paths_for_backend,
+)
+from src.app.history import HistoryRepository
+from src.app.main_window import WasteClassifierWindow
+from src.detection.predict import WastePredictor
+from src.detection.types import BoundingBox, Detection, DetectionResult
+
+
+def test_history_repository_stores_and_lists_predictions(tmp_path: Path) -> None:
+    repo = HistoryRepository(tmp_path / "history.sqlite3")
+    row_id = repo.add_image_prediction(
+        image_path="sample.jpg",
+        model_name="mobilenet_v3_large",
+        class_id="plastic",
+        confidence=0.92,
+        topk_json='[{"class_id": "plastic", "probability": 0.92}]',
+        low_confidence=False,
+    )
+    assert row_id >= 1
+    entries = repo.list_recent(limit=10)
+    assert len(entries) == 1
+    assert entries[0].class_id == "plastic"
+
+
+def test_detection_settings_and_bin_guidance(tmp_path: Path) -> None:
+    ckpt = tmp_path / "ssdlite.pt"
+    settings = parse_detection_settings(["--detector", str(ckpt)], {})
+    assert detector_problem(settings) is not None
+    ckpt.touch()
+    assert detector_problem(settings) is None
+    assert paths_for_backend(settings, "ssdlite")[0] == ckpt
+
+    guidance = summarize_bin_guidance(["plastic", "battery", "biological"])
+    assert len(guidance) == 3
+
+
+def test_analyze_image_file_and_zip_archive() -> None:
+    class FakeDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (Detection(7, "plastic", 0.88, BoundingBox(5, 5, 45, 45)),),
+                image.width,
+                image.height,
+                8.0,
+            )
+
+    buf = io.BytesIO()
+    Image.new("RGB", (60, 60), (200, 200, 200)).save(buf, format="PNG")
+    service = DetectionService(FakeDetector())
+    output = analyze_image_file("bottle.png", buf.getvalue(), service, style="highlight")
+    assert len(output.result.detections) == 1
+    assert count_rows(output.result) == [{"Loại rác": "Nhựa", "Số lượng": 1}]
+    assert len(detection_rows(output.result)) == 1
+
+    zipped = archive_annotated_images([output])
+    with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
+        assert archive.namelist() == ["001_bottle_nhan_dien.png"]
+        with Image.open(io.BytesIO(archive.read(archive.namelist()[0]))) as rendered:
+            assert rendered.size == (60, 60)
+
+
+def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 64), "white").save(buffer, format="PNG")
+    upload = ("sample.png", buffer.getvalue(), "image/png")
+    entrypoint = Path(__file__).resolve().parents[1] / "streamlit_app.py"
+    monkeypatch.setattr(sys, "argv", [str(entrypoint), "--device", "cpu"])
+    app = AppTest.from_file(entrypoint, default_timeout=15).run()
+    app.file_uploader(key="classify_uploader").set_value(upload).run()
+    assert app.subheader[0].value == "Kết quả phân loại: sample.png"
+
+    app.file_uploader(key="detect_uploader").set_value([upload]).run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert {button.label for button in app.get("download_button")} == {
+        "Tải gói nén (.ZIP)",
+        "Tải ảnh kết quả (.PNG)",
+        "Tải bảng phát hiện (.CSV)",
+    }
+
+
+def test_desktop_classifies_image_and_saves_history(qtbot, tmp_path: Path) -> None:
+    sample = tmp_path / "sample.png"
+    Image.new("RGB", (64, 64), "white").save(sample)
+    history = HistoryRepository(tmp_path / "history.sqlite3")
+    predictor = WastePredictor(DEFAULT_CLASSIFIER_PATH, device="cpu")
+    window = WasteClassifierWindow(predictor, history)
+    qtbot.addWidget(window)
+    window.start_image_prediction(sample)
+    qtbot.waitUntil(lambda: window.status_label.text() == "Đã phân loại xong", timeout=15000)
+    assert window.top_three.count() == 3
+    assert history.list_recent(limit=1)[0].image_path == str(sample)

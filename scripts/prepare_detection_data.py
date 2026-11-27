@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--splits-source", type=Path, help="Directory containing authoritative train/val/test.txt manifests")
+    parser.add_argument("--splits-source", type=Path, help="Directory containing train.txt, val.txt and test.txt")
     parser.add_argument("--allow-background", action="store_true", help="Treat missing labels as explicitly authorized background images")
     parser.add_argument("--extra-train", type=Path, help="Visual review JSON containing training-only backgrounds and/or quarantine decisions")
     args = parser.parse_args(argv)

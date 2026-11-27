@@ -1,0 +1,132 @@
+"""Kiểm thử pipeline phát hiện vật thể: NMS, WBF Fusion, SAHI Tiling và Two-Stage Refinement."""
+
+from __future__ import annotations
+
+import pytest
+from PIL import Image
+
+from src.app.detection_logic import apply_class_thresholds, build_detection_pipeline
+from src.app.detection_settings import parse_detection_settings
+from src.detection.fusion import class_wise_nms, fuse_detections
+from src.detection.schema import DETECTION_CLASS_NAMES
+from src.detection.tiling import TiledDetector, compute_tiles
+from src.detection.tracking import TemporalDetectionSmoother
+from src.detection.two_stage import TwoStageDetector
+from src.detection.types import BoundingBox, Detection, DetectionResult
+
+
+def test_class_wise_nms_and_wbf_fusion() -> None:
+    d1 = Detection(7, "plastic", 0.90, BoundingBox(10, 10, 100, 100))
+    d2 = Detection(7, "plastic", 0.75, BoundingBox(12, 12, 98, 98))
+    d3 = Detection(5, "metal", 0.85, BoundingBox(10, 10, 100, 100))
+
+    kept = class_wise_nms([d1, d2, d3], iou_threshold=0.5)
+    assert [d.class_id for d in kept] == ["plastic", "metal"]
+
+    r1 = DetectionResult((d1,), 200, 200, 10.0)
+    r2 = DetectionResult((d2,), 200, 200, 12.0)
+    fused = fuse_detections([r1, r2], weights=(1.0, 1.0), iou_threshold=0.55)
+    assert len(fused.detections) == 1
+    assert fused.detections[0].class_id == "plastic"
+    assert fused.detections[0].confidence == pytest.approx(0.825, rel=1e-2)
+
+
+def test_tiled_detector_merges_overlapping_windows() -> None:
+    tiles = compute_tiles(1000, 800, tile_size=640, overlap=0.2)
+    assert len(tiles) == 4
+
+    class DummyDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            w, h = image.size
+            return DetectionResult(
+                (Detection(4, "glass", 0.80, BoundingBox(10, 10, min(50, w), min(50, h))),),
+                w,
+                h,
+                5.0,
+            )
+
+    tiled = TiledDetector(DummyDetector(), tile_size=320, overlap=0.2, min_side_to_tile=400)
+    out = tiled.detect_pil(Image.new("RGB", (500, 400)))
+    assert tiled.last_tile_count >= 2
+    assert len(out.detections) >= 1
+
+
+def test_two_stage_detector_rescores_proposals() -> None:
+    class DummyDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (Detection(7, "plastic", 0.80, BoundingBox(10, 10, 80, 80)),),
+                image.width,
+                image.height,
+                5.0,
+            )
+
+    class DummyClassifier:
+        class_names = DETECTION_CLASS_NAMES
+
+        def predict_proba(self, images):
+            row = [0.01] * len(DETECTION_CLASS_NAMES)
+            row[DETECTION_CLASS_NAMES.index("metal")] = 0.91
+            return [row for _ in images]
+
+    two_stage = TwoStageDetector(
+        DummyDetector(),
+        DummyClassifier(),
+        scoring_mode="product",
+    )
+    res = two_stage.detect_pil(Image.new("RGB", (120, 120)))
+    assert len(res.detections) == 1
+    assert res.detections[0].class_id == "metal"
+    assert res.detections[0].box == BoundingBox(10, 10, 80, 80)
+    assert res.detections[0].confidence == pytest.approx(0.80 * 0.91)
+
+
+def test_tiling_preserves_small_boxes_and_offsets() -> None:
+    class SmallObjectDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (Detection(4, "glass", 0.8, BoundingBox(2, 3, 7, 9)),),
+                image.width,
+                image.height,
+            )
+
+    detector = TiledDetector(
+        SmallObjectDetector(),
+        tile_size=100,
+        min_side_to_tile=100,
+        include_full_image=False,
+    )
+    result = detector.detect_pil(Image.new("RGB", (180, 100)))
+    assert [d.box for d in result.detections] == [
+        BoundingBox(2, 3, 7, 9),
+        BoundingBox(82, 3, 87, 9),
+    ]
+
+
+def test_per_class_threshold_filtering_and_smoother(tmp_path) -> None:
+    raw = DetectionResult(
+        (
+            Detection(7, "plastic", 0.40, BoundingBox(10, 10, 50, 50)),
+            Detection(0, "battery", 0.40, BoundingBox(60, 60, 90, 90)),
+        ),
+        100,
+        100,
+    )
+    filtered = apply_class_thresholds(
+        raw, default_threshold=0.35, per_class={"plastic": 0.50}
+    )
+    assert [d.class_id for d in filtered.detections] == ["battery"]
+
+    smoother = TemporalDetectionSmoother(iou_threshold=0.3, smoothing_alpha=0.5)
+    first = smoother.update(filtered)
+    second = smoother.update(filtered)
+    assert len(first.detections) == 1
+    assert len(second.detections) == 1
+
+    ckpt = tmp_path / "dummy.pt"
+    ckpt.touch()
+    settings = parse_detection_settings(
+        ["--detector", str(ckpt), "--confidence-threshold", "0.35"], {}
+    )
+    pipeline = build_detection_pipeline(object(), settings)
+    assert pipeline is not None

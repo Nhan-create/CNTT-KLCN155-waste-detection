@@ -1,0 +1,116 @@
+"""Kiểm thử kiến trúc mô hình MobileNetV3-Large, SSDLite320 và YOLOv8n adapter."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+from src.detection.checkpoint import (
+    CheckpointMetadata,
+    build_model_from_checkpoint,
+    load_checkpoint,
+    save_checkpoint,
+)
+from src.detection.mobilenetv3 import MODEL_ID, build_model
+from src.detection.predict import WastePredictor
+from src.detection.schema import DETECTION_CLASS_NAMES
+from src.detection.ssdlite import build_ssdlite, tensor_detections
+from src.detection.yolo import DetectionError, WasteDetector
+
+
+def test_mobilenetv3_large_builds_and_roundtrips_checkpoint(tmp_path: Path) -> None:
+    model = build_model(MODEL_ID, num_classes=10, pretrained=False)
+    x = torch.zeros((2, 3, 224, 224))
+    with torch.inference_mode():
+        logits = model(x)
+    assert logits.shape == (2, 10)
+
+    ckpt_path = tmp_path / "mobilenet.pt"
+    meta = CheckpointMetadata(
+        format_version=1,
+        model_name=MODEL_ID,
+        num_classes=10,
+        class_names=DETECTION_CLASS_NAMES,
+        input_size=224,
+        normalization={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+        epoch=10,
+        metrics={"val_acc": 0.97},
+        dataset_fingerprint="",
+        training_config={"lr": 1e-3},
+    )
+    save_checkpoint(ckpt_path, meta, model.state_dict())
+    loaded = load_checkpoint(ckpt_path, torch.device("cpu"))
+    rebuilt = build_model_from_checkpoint(loaded, torch.device("cpu"))
+    assert rebuilt is not None
+
+    predictor = WastePredictor(ckpt_path, device="cpu", confidence_threshold=0.5)
+    pred = predictor.predict_pil(Image.new("RGB", (64, 64), (100, 120, 140)), top_k=3)
+    assert pred.top1.class_id in DETECTION_CLASS_NAMES
+    assert len(pred.topk) == 3
+
+
+def test_ssdlite_builder_and_tensor_conversion() -> None:
+    model = build_ssdlite(pretrained=False, num_classes=10)
+    assert model is not None
+    fake_output = {
+        "boxes": torch.tensor([[10.0, 15.0, 80.0, 90.0]]),
+        "scores": torch.tensor([0.85]),
+        "labels": torch.tensor([8]),  # 1-based index 8 -> class_index 7 ('plastic')
+    }
+    res = tensor_detections(fake_output, 100, 100, confidence_threshold=0.5)
+    assert len(res.detections) == 1
+    assert res.detections[0].class_id == "plastic"
+
+
+def test_yolo_adapter_validates_classes_and_clamps_boxes(tmp_path: Path) -> None:
+    class FakeTensor:
+        def __init__(self, arr):
+            self.arr = np.asarray(arr)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.arr
+
+    class FakeBoxes:
+        xyxy = FakeTensor([[5, 10, 95, 75]])
+        conf = FakeTensor([0.91])
+        cls = FakeTensor([2])
+
+    class FakeResult:
+        boxes = FakeBoxes()
+
+    class FakeYOLO:
+        def __init__(self):
+            self.names = {i: name for i, name in enumerate(DETECTION_CLASS_NAMES)}
+            self.model = self
+            self.yaml = {"scale": "n", "yaml_file": "yolov8n.yaml"}
+            self.phase2_metadata = {
+                "backend": "yolov8n",
+                "trained": True,
+                "class_names": list(DETECTION_CLASS_NAMES),
+            }
+
+        def predict(self, **kwargs):
+            return [FakeResult()]
+
+    weights = tmp_path / "yolo.pt"
+    weights.touch()
+    detector = WasteDetector(weights, device="cpu", model_factory=lambda _: FakeYOLO())
+    res = detector.detect_pil(Image.new("RGB", (100, 80)))
+    assert len(res.detections) == 1
+    assert res.detections[0].class_id == "cardboard"
+
+    bad_yolo = FakeYOLO()
+    bad_yolo.names = {0: "person", 1: "car"}
+    bad_detector = WasteDetector(weights, device="cpu", model_factory=lambda _: bad_yolo)
+    with pytest.raises(DetectionError):
+        bad_detector.detect_pil(Image.new("RGB", (100, 80)))

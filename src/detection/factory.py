@@ -1,5 +1,4 @@
-# Mô tả: Cung cấp một điểm khởi tạo duy nhất (create_detector) cho cả 3 chế độ backend: ssdlite (Tầng 3A), yolov8n (Tầng 3B) và wbf (Tầng 4 hợp nhất SSDLite + YOLO).
-"""Single backend selection contract shared by the demo and evaluation CLI."""
+"""Tạo mô hình phát hiện từ checkpoint."""
 
 from pathlib import Path
 
@@ -26,7 +25,7 @@ def create_detector(
         raise ValueError(f"Unknown detector backend: {backend}")
     if secondary_model_path is None:
         raise ValueError("WBF requires both SSDLite and YOLOv8n checkpoints")
-    input_threshold = confidence_threshold if fusion_input_threshold is None else fusion_input_threshold
+    input_threshold = confidence_threshold if fusion_input_threshold is None else min(confidence_threshold, fusion_input_threshold)
     options["confidence_threshold"] = input_threshold
     return FusionDetector(
         (SSDLiteWasteDetector(model_path, image_size=320, **options),

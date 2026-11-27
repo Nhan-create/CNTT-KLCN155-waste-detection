@@ -1,5 +1,4 @@
-# Mô tả: Tầng 3A (Mô hình chính): Xây dựng mô hình SSDLite320-MobileNetV3-Large, truyền trọng số backbone từ MobileNetV3-Large Giai đoạn 1, xử lý quy ước nhãn 0=Background, 1..10=Foreground (decode trừ 1 về 0..9) và chạy suy luận ở kích thước chuẩn 320×320.
-"""Ten-class SSDLite320-MobileNetV3 detector, initialized with stage-1 backbone weights."""
+"""Mô hình phát hiện rác thải SSDLite320-MobileNetV3-Large (10 lớp)."""
 
 from __future__ import annotations
 
@@ -17,40 +16,61 @@ from src.detection.yolo import DetectionError
 ARCHITECTURE = "ssdlite320_mobilenet_v3_large"
 
 
-def build_ssdlite(*, pretrained: bool = False, backbone_weights: Path | str | None = None,
-                  num_classes: int | None = None) -> Any:
-    """Reuse COCO backbone/regression weights and replace all classifier weights.
-
-    Both model constructions use the same reduced-tail MobileNetV3 architecture.
-    The default is download-free; only explicitly authorized training asks for COCO.
-    If backbone_weights is provided, feature extractor weights are loaded from the stage-1 classifier.
-    ``num_classes`` counts foreground classes (default: the fixed 10); background is added.
-    """
+def build_ssdlite(
+    *,
+    pretrained: bool = False,
+    backbone_weights: Path | str | None = None,
+    num_classes: int | None = None,
+    anchor_min_ratio: float | None = None,
+    matcher_iou_threshold: float | None = None,
+) -> Any:
+    """Khởi tạo kiến trúc SSDLite320-MobileNetV3-Large với số lớp đầu ra (cộng lớp nền 0)."""
     try:
         from torchvision.models.detection import (
             SSDLite320_MobileNet_V3_Large_Weights,
             ssdlite320_mobilenet_v3_large,
         )
+        from torchvision.models.detection.anchor_utils import DefaultBoxGenerator
     except ImportError as error:
         raise DetectionError("Cần cài torch và torchvision để dùng SSDLite") from error
+
     foreground = len(DETECTION_CLASS_NAMES) if num_classes is None else int(num_classes)
     if foreground < 1:
         raise ValueError("num_classes must be positive")
     model = ssdlite320_mobilenet_v3_large(
-        weights=None, weights_backbone=None, num_classes=foreground + 1
+        weights=None,
+        weights_backbone=None,
+        num_classes=foreground + 1,
     )
+    if anchor_min_ratio is not None:
+        if not 0.01 <= float(anchor_min_ratio) < 0.95:
+            raise ValueError("anchor_min_ratio must lie in [0.01, 0.95)")
+        model.anchor_generator = DefaultBoxGenerator(
+            [[2, 3] for _ in range(6)],
+            min_ratio=float(anchor_min_ratio),
+            max_ratio=0.95,
+        )
+    if matcher_iou_threshold is not None:
+        if not 0.05 <= float(matcher_iou_threshold) <= 0.95:
+            raise ValueError("matcher_iou_threshold must lie in [0.05, 0.95]")
+        model.proposal_matcher.high_threshold = float(matcher_iou_threshold)
+        model.proposal_matcher.low_threshold = float(matcher_iou_threshold)
     if pretrained:
         state = SSDLite320_MobileNet_V3_Large_Weights.COCO_V1.get_state_dict(
             progress=True, check_hash=True
         )
-        reusable = {key: value for key, value in state.items()
-                    if not key.startswith("head.classification_head.")}
+        reusable = {
+            key: value
+            for key, value in state.items()
+            if not key.startswith("head.classification_head.")
+        }
         missing, unexpected = model.load_state_dict(reusable, strict=False)
         if unexpected or any(not key.startswith("head.classification_head.") for key in missing):
             raise DetectionError("COCO checkpoint không khớp kiến trúc SSDLite")
 
     if backbone_weights is not None:
         import torch
+
         bw_path = Path(backbone_weights)
         if not bw_path.is_file():
             raise DetectionError(f"Không tìm thấy checkpoint backbone classifier: {bw_path}")
@@ -80,7 +100,7 @@ def build_ssdlite(*, pretrained: bool = False, backbone_weights: Path | str | No
                 continue
             if target_k in ssd_sd and ssd_sd[target_k].shape == v.shape:
                 transfer_dict[target_k] = v
-        missing, unexpected = model.load_state_dict(transfer_dict, strict=False)
+        _, unexpected = model.load_state_dict(transfer_dict, strict=False)
         if unexpected:
             raise DetectionError(f"Unexpected keys while loading backbone weights: {unexpected}")
     return model
@@ -99,11 +119,16 @@ def resolve_device(value: str) -> Any:
     return device
 
 
-def tensor_detections(output: dict[str, Any], width: int, height: int,
-                      *, confidence_threshold: float = 0.0,
-                      max_detections: int = 100,
-                      class_names: tuple[str, ...] | list[str] = DETECTION_CLASS_NAMES) -> DetectionResult:
-    """Convert torchvision's 1-based foreground labels to shared 0-based IDs."""
+def tensor_detections(
+    output: dict[str, Any],
+    width: int,
+    height: int,
+    *,
+    confidence_threshold: float = 0.0,
+    max_detections: int = 100,
+    class_names: tuple[str, ...] | list[str] = DETECTION_CLASS_NAMES,
+) -> DetectionResult:
+    """Chuyển đổi nhãn 1..N của TorchVision SSDLite sang chỉ số lớp chuẩn 0..N-1."""
     boxes = output["boxes"].detach().cpu().numpy()
     scores = output["scores"].detach().cpu().numpy()
     labels = output["labels"].detach().cpu().numpy()
@@ -117,22 +142,35 @@ def tensor_detections(output: dict[str, Any], width: int, height: int,
             raise DetectionError(f"SSDLite trả về nhãn foreground không hợp lệ: {label}")
         if float(score) < confidence_threshold:
             continue
-        box = BoundingBox(*(float(value) for value in box_values))
-        if box.width <= 0 or box.height <= 0:
+        box = BoundingBox(*(float(value) for value in box_values)).clip(width, height)
+        if box is None:
             continue
         class_index = int(label) - 1
-        rows.append(Detection(class_index, class_names[class_index],
-                              float(score), box.clamp(width, height)))
+        rows.append(
+            Detection(
+                class_index,
+                class_names[class_index],
+                float(score),
+                box,
+            )
+        )
     rows.sort(key=lambda row: (-row.confidence, row.class_index))
     return DetectionResult(tuple(rows[:max_detections]), width, height)
 
 
 class SSDLiteWasteDetector:
-    """Lazy loader for trained, metadata-validated SSDLite checkpoints."""
+    """Bộ phát hiện SSDLite320-MobileNetV3-Large nạp lười (lazy-loading)."""
 
-    def __init__(self, model_path: Path | str, *, device: str = "auto",
-                 confidence_threshold: float = 0.35, iou_threshold: float = 0.55,
-                 image_size: int = 320, max_detections: int = 100) -> None:
+    def __init__(
+        self,
+        model_path: Path | str,
+        *,
+        device: str = "auto",
+        confidence_threshold: float = 0.35,
+        iou_threshold: float = 0.55,
+        image_size: int = 320,
+        max_detections: int = 100,
+    ) -> None:
         if image_size != 320:
             raise ValueError("SSDLite320 có kích thước đầu vào cố định 320")
         if not 0 <= confidence_threshold <= 1 or not 0 <= iou_threshold <= 1:
@@ -171,7 +209,9 @@ class SSDLiteWasteDetector:
                 or int(checkpoint.get("epoch", 0)) < 1
             ):
                 raise DetectionError("Checkpoint SSDLite sai kiến trúc/nhãn hoặc chưa huấn luyện")
-            model = build_ssdlite(pretrained=False)
+            raw_min_ratio = metadata.get("anchor_min_ratio")
+            anchor_min_ratio = float(raw_min_ratio) if raw_min_ratio is not None else None
+            model = build_ssdlite(pretrained=False, anchor_min_ratio=anchor_min_ratio)
             model.load_state_dict(checkpoint["model_state_dict"], strict=True)
         except DetectionError:
             raise
@@ -192,72 +232,20 @@ class SSDLiteWasteDetector:
         prepared = ImageOps.exif_transpose(image).convert("RGB")
         width, height = prepared.size
         tensor = pil_to_tensor(prepared).to(self._device, dtype=torch.float32) / 255.0
-        orig_thresh = getattr(model, "score_thresh", self.confidence_threshold)
-        raw_thresh = min(self.confidence_threshold, 0.10)
-        model.score_thresh = raw_thresh
-        try:
-            if self._device.type == "cuda":
-                torch.cuda.synchronize(self._device)
-            started = time.perf_counter()
-            with torch.inference_mode():
-                output = model([tensor])[0]
-            if self._device.type == "cuda":
-                torch.cuda.synchronize(self._device)
-            elapsed = (time.perf_counter() - started) * 1000
-        finally:
-            model.score_thresh = orig_thresh
-        result = tensor_detections(output, width, height,
-                                   confidence_threshold=raw_thresh,
-                                   max_detections=self.max_detections)
-        from src.detection.fusion import clean_and_separate_detections, refine_standalone_detections
-        cleaned = clean_and_separate_detections(result.detections, width, height)
-        is_standalone_ui = (
-            not getattr(self, "_in_subwindow", False)
-            and 0.12 <= self.confidence_threshold <= 0.38
-            and width >= 240
-            and height >= 150
+        if self._device.type == "cuda":
+            torch.cuda.synchronize(self._device)
+        started = time.perf_counter()
+        with torch.inference_mode():
+            output = model([tensor])[0]
+        if self._device.type == "cuda":
+            torch.cuda.synchronize(self._device)
+        elapsed = (time.perf_counter() - started) * 1000
+
+        result = tensor_detections(
+            output,
+            width,
+            height,
+            confidence_threshold=self.confidence_threshold,
+            max_detections=self.max_detections,
         )
-        filtered = (
-            list(cleaned)
-            if is_standalone_ui
-            else [d for d in cleaned if d.confidence >= self.confidence_threshold]
-        )
-        above_thr = [d for d in cleaned if d.confidence >= max(self.confidence_threshold, 0.22)]
-        if (
-            not getattr(self, "_in_subwindow", False)
-            and width >= 240
-            and height >= 150
-            and self.confidence_threshold <= 0.38
-            and max((d.confidence for d in above_thr), default=0.0) < 0.52
-            and len(above_thr) <= 6
-        ):
-            from src.detection.tiling import TiledDetector
-            self._in_subwindow = True
-            prev_conf = self.confidence_threshold
-            self.confidence_threshold = min(prev_conf, 0.10)
-            try:
-                sub = TiledDetector(
-                    self,
-                    tile_size=max(160, int(round(min(width, height) * 0.62))),
-                    overlap=0.25,
-                    min_side_to_tile=120,
-                    iou_threshold=self.iou_threshold,
-                    max_detections=self.max_detections,
-                ).detect_pil(prepared)
-                if len(sub.detections) > len(filtered):
-                    filtered = [
-                        d for d in sub.detections
-                        if is_standalone_ui or d.confidence >= prev_conf
-                    ]
-            finally:
-                self.confidence_threshold = prev_conf
-                self._in_subwindow = False
-        if is_standalone_ui:
-            filtered = refine_standalone_detections(
-                prepared,
-                filtered,
-                confidence_threshold=self.confidence_threshold,
-                iou_threshold=self.iou_threshold,
-                max_detections=self.max_detections,
-            )
-        return DetectionResult(tuple(filtered[:self.max_detections]), width, height, elapsed)
+        return DetectionResult(result.detections, width, height, elapsed)

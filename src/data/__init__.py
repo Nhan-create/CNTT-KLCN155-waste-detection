@@ -1,5 +1,4 @@
-# Mô tả: Khởi tạo gói src.data chứa các hợp đồng dữ liệu và pipeline tiền xử lý.
-"""Shared dataset contracts."""
+"""Cấu trúc dữ liệu huấn luyện."""
 
 from .schema import CLASS_NAMES, ManifestRecord, PipelineError
 
