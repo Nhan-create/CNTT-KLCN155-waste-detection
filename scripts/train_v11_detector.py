@@ -70,14 +70,22 @@ def extract_ultralytics_metrics(val_res) -> dict:
     }
 
 
-def prepare_clean_warmstart(src_ckpt: Path, dst_ckpt: Path) -> Path:
+def prepare_clean_warmstart(src_ckpt: Path, dst_ckpt: Path, *, reset_cls_bias_uniform: bool = False) -> Path:
     """Create a clean weight-only copy without stale optimizer/train_args."""
     dst_ckpt.parent.mkdir(parents=True, exist_ok=True)
     ckpt = torch.load(src_ckpt, map_location="cpu", weights_only=False)
+    model_obj = ckpt.get("ema") or ckpt.get("model")
+    if reset_cls_bias_uniform and model_obj is not None:
+        det_head = model_obj.model[-1]
+        with torch.no_grad():
+            for cv3 in det_head.cv3:
+                bias = cv3[-1].bias
+                med = float(bias.detach().float().median().item())
+                bias.fill_(med)
     clean = {
         "epoch": -1,
         "best_fitness": None,
-        "model": ckpt.get("ema") or ckpt.get("model"),
+        "model": model_obj,
         "ema": None,
         "updates": None,
         "optimizer": None,
@@ -107,6 +115,8 @@ def main() -> None:
     parser.add_argument("--batch", type=int, default=0, help="0 = auto-select based on free VRAM")
     parser.add_argument("--lr0", type=float, default=0.0)
     parser.add_argument("--sharp", action="store_true", help="Use sharp-box upright V11 dataset with degrees=0, flipud=0")
+    parser.add_argument("--warm-start", type=Path, default=None, help="Optional explicit warm-start checkpoint")
+    parser.add_argument("--reset-cls-bias", action="store_true", help="Reset Detect head class biases uniformly before fine-tuning")
     parser.add_argument("--run-name", type=str, default="")
     args = parser.parse_args()
 
@@ -128,14 +138,16 @@ def main() -> None:
         flush=True,
     )
 
-    if backend == "yolov8n":
+    if args.warm_start is not None:
+        warm_src = args.warm_start
+        fallback = warm_src
+    elif backend == "yolov8n":
         warm_src = REPO / "artifacts" / "v10_upgrade" / "yolov8n_v10" / "weights" / "best.pt"
         fallback = (
             REPO / "artifacts" / "autonomous_v9" / "task5b" / "stage3_best_extended"
             / "S3_yolov8n_v9_extended_85ep" / "weights" / "best.pt"
         )
     else:
-        # Clean unbiased S2_yolov8s_v9 (NEVER v9_1_balanced which had logit/class collapse)
         warm_src = (
             REPO / "artifacts" / "autonomous_v9" / "task5b" / "stage2"
             / "S2_yolov8s_v9" / "weights" / "best.pt"
@@ -144,9 +156,14 @@ def main() -> None:
 
     if warm_src.is_file():
         base_weights = prepare_clean_warmstart(
-            warm_src, OUT_PROJECT / "_clean_inits" / f"{backend}_v11_warm_clean.pt"
+            warm_src,
+            OUT_PROJECT / "_clean_inits" / f"{run_name}_warm_clean.pt",
+            reset_cls_bias_uniform=args.reset_cls_bias,
         )
-        print(f"Using clean warm-start from {warm_src} -> {base_weights}", flush=True)
+        print(
+            f"Using clean warm-start from {warm_src} (reset_cls_bias={args.reset_cls_bias}) -> {base_weights}",
+            flush=True,
+        )
     elif fallback.is_file():
         base_weights = prepare_clean_warmstart(
             fallback, OUT_PROJECT / "_clean_inits" / f"{backend}_v11_fallback_clean.pt"
