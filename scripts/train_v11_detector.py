@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO))
 from src.detection.schema import DETECTION_CLASS_NAMES
 
 V11_YAML = REPO / "data" / "detection_v11_balanced" / "dataset.yaml"
+V11_SHARP_YAML = REPO / "data" / "detection_v11_balanced" / "dataset_sharp.yaml"
 V9_YAML = REPO / "data" / "detection_v9_quality_improved" / "dataset.yaml"
 LOCKED_TEST_YAML = REPO / "data" / "detection_v8_working_task2_v2_rc" / "dataset.yaml"
 HARD_NEG_DIR = REPO / "data" / "benchmarks" / "independent_v4g"
@@ -105,6 +106,8 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--batch", type=int, default=0, help="0 = auto-select based on free VRAM")
     parser.add_argument("--lr0", type=float, default=0.0)
+    parser.add_argument("--sharp", action="store_true", help="Use sharp-box upright V11 dataset with degrees=0, flipud=0")
+    parser.add_argument("--run-name", type=str, default="")
     args = parser.parse_args()
 
     from PIL import Image
@@ -113,12 +116,13 @@ def main() -> None:
 
     t0 = time.perf_counter()
     backend = args.arch
-    run_name = f"{backend}_v11"
+    run_name = args.run_name or f"{backend}_v11"
+    data_yaml = V11_SHARP_YAML if args.sharp else V11_YAML
     batch = resolve_safe_batch(backend, args.batch)
     lr0 = args.lr0 if args.lr0 > 0 else (0.00055 if backend == "yolov8n" else 0.00075)
 
     print(
-        f"Training {run_name} (epochs={args.epochs}, batch={batch}, lr0={lr0}) | "
+        f"Training {run_name} (sharp={args.sharp}, epochs={args.epochs}, batch={batch}, lr0={lr0}) | "
         f"CUDA={torch.cuda.is_available()} "
         f"({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'})",
         flush=True,
@@ -156,7 +160,7 @@ def main() -> None:
 
     model = YOLO(str(base_weights))
     model.train(
-        data=str(V11_YAML),
+        data=str(data_yaml),
         epochs=args.epochs,
         patience=8,
         imgsz=640,
@@ -174,15 +178,15 @@ def main() -> None:
         close_mosaic=max(5, args.epochs // 4),
         mixup=0.08,
         copy_paste=0.10,
-        degrees=15.0,
-        perspective=0.0005,
+        degrees=0.0 if args.sharp else 15.0,
+        perspective=0.0 if args.sharp else 0.0005,
         translate=0.10,
         scale=0.55,
         fliplr=0.5,
-        flipud=0.15,
+        flipud=0.0 if args.sharp else 0.15,
         hsv_h=0.015,
         hsv_s=0.6,
-        hsv_v=0.5,
+        hsv_v=0.45 if args.sharp else 0.5,
         erasing=0.15,
         seed=42,
         project=str(OUT_PROJECT),
