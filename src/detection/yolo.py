@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
-from src.detection.fusion import suppress_coincident_cross_class
+from src.detection.fusion import suppress_cluster_boxes, suppress_coincident_cross_class
 from src.detection.schema import DETECTION_CLASS_NAMES as CLASS_NAMES
 from src.detection.types import BoundingBox, Detection, DetectionResult
 
@@ -239,6 +239,7 @@ class WasteDetector:
                 iou_threshold=self.cross_class_iou_threshold,
                 max_detections=self.max_detections,
             )
+        detections = suppress_cluster_boxes(detections)
         return DetectionResult(
             tuple(detections[: self.max_detections]), width, height, elapsed_ms
         )

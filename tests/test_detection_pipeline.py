@@ -10,6 +10,7 @@ from src.app.detection_settings import parse_detection_settings
 from src.detection.fusion import (
     class_wise_nms,
     fuse_detections,
+    suppress_cluster_boxes,
     suppress_coincident_cross_class,
 )
 from src.detection.schema import DETECTION_CLASS_NAMES
@@ -39,6 +40,13 @@ def test_class_wise_nms_and_wbf_fusion() -> None:
     neighbor = Detection(4, "glass", 0.70, BoundingBox(55, 10, 145, 100))
     deduped = suppress_coincident_cross_class([d1, d3, neighbor], iou_threshold=0.72)
     assert [d.class_id for d in deduped] == ["plastic", "glass"]
+
+    # Cluster-box filter drops giant wrapper swallowing >=2 distinct objects
+    child_a = Detection(4, "glass", 0.43, BoundingBox(120, 60, 190, 200))
+    child_b = Detection(5, "metal", 0.34, BoundingBox(10, 50, 95, 205))
+    cluster = Detection(7, "plastic", 0.30, BoundingBox(5, 45, 195, 210))
+    cleaned = suppress_cluster_boxes([cluster, child_a, child_b])
+    assert [d.class_id for d in cleaned] == ["glass", "metal"]
 
 
 def test_tiled_detector_merges_overlapping_windows() -> None:

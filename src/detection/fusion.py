@@ -71,6 +71,53 @@ def suppress_coincident_cross_class(
     return kept
 
 
+def box_containment(inner: BoundingBox, outer: BoundingBox) -> float:
+    """Fraction of `inner` area that lies inside `outer`."""
+    if inner.area <= 0:
+        return 0.0
+    ix1, iy1 = max(inner.x1, outer.x1), max(inner.y1, outer.y1)
+    ix2, iy2 = min(inner.x2, outer.x2), min(inner.y2, outer.y2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    return inter / inner.area
+
+
+def suppress_cluster_boxes(
+    detections: Sequence[Detection],
+    *,
+    min_children: int = 2,
+    containment_threshold: float = 0.75,
+    child_iou_max: float = 0.40,
+    max_child_area_ratio: float = 0.75,
+    confidence_margin: float = 0.15,
+) -> list[Detection]:
+    """Loại bỏ khung bao cụm lớn nuốt trọn >=2 vật thể con tách biệt bên trong."""
+    items = list(detections)
+    if len(items) < min_children + 1:
+        return items
+    drop_indices: set[int] = set()
+    for i, parent in enumerate(items):
+        if parent.box.area <= 0:
+            continue
+        children = [
+            other
+            for j, other in enumerate(items)
+            if j != i
+            and other.box.area < max_child_area_ratio * parent.box.area
+            and box_containment(other.box, parent.box) >= containment_threshold
+        ]
+        if len(children) < min_children:
+            continue
+        # Select mutually distinct children (not duplicates of each other)
+        children.sort(key=lambda d: -d.confidence)
+        distinct: list[Detection] = []
+        for child in children:
+            if all(box_iou(child.box, prev.box) < child_iou_max for prev in distinct):
+                distinct.append(child)
+        if len(distinct) >= min_children and parent.confidence <= distinct[0].confidence + confidence_margin:
+            drop_indices.add(i)
+    return [det for idx, det in enumerate(items) if idx not in drop_indices]
+
+
 def fuse_detections(
     results: Sequence[DetectionResult],
     *,
@@ -80,6 +127,7 @@ def fuse_detections(
     output_threshold: float = 0.0,
     max_detections: int = 100,
     cross_class_iou_threshold: float | None = 0.72,
+    suppress_clusters: bool = True,
 ) -> DetectionResult:
     """Hợp nhất các khung dự đoán từ nhiều mô hình bằng Weighted Boxes Fusion (WBF)."""
     if not results or len(results) != len(weights):
@@ -158,6 +206,8 @@ def fuse_detections(
             iou_threshold=cross_class_iou_threshold,
             max_detections=max_detections,
         )
+    if suppress_clusters:
+        fused_rows = suppress_cluster_boxes(fused_rows)
     fused = tuple(fused_rows[:max_detections])
     elapsed = (time.perf_counter() - started) * 1000
     if all(result.inference_ms is not None for result in results):
