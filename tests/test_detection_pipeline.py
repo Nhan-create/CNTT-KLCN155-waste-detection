@@ -203,6 +203,74 @@ def test_two_stage_detector_rescores_proposals() -> None:
     assert res_blend.detections[0].class_id == "metal"
     assert res_blend.detections[0].confidence == pytest.approx(0.55 * 0.80 + 0.45 * 0.91)
 
+    # Weak background proposal (<0.22) disagreeing with closed-set classifier must be dampened (<0.28)
+    class WeakNoiseDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (Detection(7, "plastic", 0.09, BoundingBox(10, 10, 80, 80)),),
+                image.width,
+                image.height,
+                5.0,
+            )
+
+    dampened = TwoStageDetector(
+        WeakNoiseDetector(),
+        DummyClassifier(),
+        scoring_mode="blend",
+        blend_weight=0.55,
+    )
+    res_damp = dampened.detect_pil(Image.new("RGB", (120, 120)))
+    assert len(res_damp.detections) == 1
+    assert res_damp.detections[0].confidence < 0.28
+
+    # Medium-high detector confidence (>=0.55) is preserved when classifier is uncertain (<0.50)
+    class MediumMetalDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (Detection(5, "metal", 0.62, BoundingBox(10, 10, 80, 80)),),
+                image.width,
+                image.height,
+                5.0,
+            )
+
+    res_med = TwoStageDetector(
+        MediumMetalDetector(),
+        UnsureClassifier(),
+        scoring_mode="blend",
+        blend_weight=0.55,
+    ).detect_pil(Image.new("RGB", (120, 120)))
+    assert res_med.detections[0].class_id == "metal"
+    assert res_med.detections[0].confidence == pytest.approx(0.62)
+
+
+def test_tiling_adaptive_grid_and_cross_class_dedup() -> None:
+    class CrossClassTileDetector:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            self.calls += 1
+            cls_idx, cls_id, conf = (7, "plastic", 0.72) if self.calls == 1 else (4, "glass", 0.45)
+            return DetectionResult(
+                (Detection(cls_idx, cls_id, conf, BoundingBox(20, 20, 120, 120)),),
+                image.width,
+                image.height,
+            )
+
+    tiled = TiledDetector(
+        CrossClassTileDetector(),
+        tile_size=640,
+        overlap=0.2,
+        max_tiles_per_axis=3,
+    )
+    assert tiled.effective_tile_size(2500, 2500) >= 960
+    result = tiled.detect_pil(Image.new("RGB", (2500, 2500)))
+    assert tiled.last_tile_count <= 9
+    # Overlapping lower-confidence glass duplicate at (20,20,120,120) must be suppressed
+    top_left = [d for d in result.detections if d.box.x1 < 50 and d.box.y1 < 50]
+    assert len(top_left) == 1
+    assert top_left[0].class_id == "plastic"
+
 
 def test_tiling_preserves_small_boxes_and_offsets() -> None:
     class SmallObjectDetector:

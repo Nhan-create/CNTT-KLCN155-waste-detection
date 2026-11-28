@@ -86,8 +86,9 @@ class TwoStageDetector:
         max_detections: int = 100,
         scoring_mode: str = "product",
         blend_weight: float = 0.55,
-        detector_override_threshold: float = 0.70,
+        detector_override_threshold: float = 0.55,
         classifier_override_floor: float = 0.50,
+        weak_proposal_damp_threshold: float = 0.22,
     ) -> None:
         if batch_size <= 0 or top_k <= 0 or max_detections <= 0:
             raise ValueError("batch_size, top_k and max_detections must be positive")
@@ -119,6 +120,7 @@ class TwoStageDetector:
         self.blend_weight = blend_weight
         self.detector_override_threshold = detector_override_threshold
         self.classifier_override_floor = classifier_override_floor
+        self.weak_proposal_damp_threshold = weak_proposal_damp_threshold
         self.last_details: tuple[RefinedDetection, ...] = ()
 
     def refine(self, image: Image.Image, proposals: Sequence[Detection]) -> list[RefinedDetection]:
@@ -141,7 +143,9 @@ class TwoStageDetector:
                 ranks = sorted(range(len(row)), key=row.__getitem__, reverse=True)
                 best = ranks[0]
                 best_prob = float(row[best])
-                # Guard: if detector is very confident and classifier is unsure, preserve detector label
+                # Guard: if detector is confident and classifier is unsure, preserve detector label
+                best_class_index = self.mapping[best]
+                agrees = best_class_index == proposal.class_index
                 if (
                     proposal.confidence >= self.detector_override_threshold
                     and best_prob < self.classifier_override_floor
@@ -149,13 +153,24 @@ class TwoStageDetector:
                     class_index = proposal.class_index
                     confidence = proposal.confidence
                 else:
-                    class_index = self.mapping[best]
-                    confidence = proposal.confidence * best_prob
+                    class_index = best_class_index
                     if self.scoring_mode == "blend":
-                        confidence = (
+                        blended = (
                             self.blend_weight * proposal.confidence
                             + (1 - self.blend_weight) * best_prob
                         )
+                        # Dampen weak background proposals so closed-set classifier cannot
+                        # inflate <0.22 noise into high-confidence false positives.
+                        if proposal.confidence < self.weak_proposal_damp_threshold:
+                            geo = math.sqrt(max(0.0, proposal.confidence * best_prob))
+                            if agrees:
+                                confidence = min(blended, max(geo, 0.5 * (geo + blended)))
+                            else:
+                                confidence = min(blended, geo * 0.85)
+                        else:
+                            confidence = blended
+                    else:
+                        confidence = proposal.confidence * best_prob
                 if confidence < self.min_score:
                     continue
                 detection = Detection(

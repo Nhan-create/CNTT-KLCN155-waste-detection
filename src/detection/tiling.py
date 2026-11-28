@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -7,7 +8,13 @@ from typing import Literal
 from PIL import Image
 
 from src.detection.coordinates import ensure_exif_orientation, tile_to_image
-from src.detection.fusion import Detector, class_wise_nms, fuse_detections
+from src.detection.fusion import (
+    Detector,
+    class_wise_nms,
+    fuse_detections,
+    suppress_cluster_boxes,
+    suppress_coincident_cross_class,
+)
 from src.detection.types import DetectionResult
 
 
@@ -73,13 +80,14 @@ class TiledDetector:
         merge: Literal["nms", "wbf"] = "nms",
         iou_threshold: float = 0.5,
         max_detections: int = 100,
+        max_tiles_per_axis: int = 3,
     ) -> None:
         if merge not in ("nms", "wbf"):
             raise ValueError("merge must be 'nms' or 'wbf'")
         if min_side_to_tile is not None and min_side_to_tile <= 0:
             raise ValueError("min_side_to_tile must be positive")
-        if max_detections <= 0:
-            raise ValueError("max_detections must be positive")
+        if max_detections <= 0 or max_tiles_per_axis <= 0:
+            raise ValueError("max_detections and max_tiles_per_axis must be positive")
         if tile_size <= 0 or not 0 <= overlap < 1:
             raise ValueError("Invalid tile size or overlap")
         if not 0 <= iou_threshold <= 1:
@@ -92,7 +100,17 @@ class TiledDetector:
         self.merge = merge
         self.iou_threshold = iou_threshold
         self.max_detections = max_detections
+        self.max_tiles_per_axis = max_tiles_per_axis
         self.last_tile_count = 0
+
+    def effective_tile_size(self, width: int, height: int) -> int:
+        """Giữ kích thước ô cắt đủ lớn trên ảnh siêu cao phân giải để tránh băm vụn vật thể lớn."""
+        longest = max(width, height)
+        if self.max_tiles_per_axis <= 1:
+            return max(self.tile_size, longest)
+        denom = 1.0 + (self.max_tiles_per_axis - 1) * (1.0 - self.overlap)
+        adaptive = int(math.ceil(longest / max(1.0, denom)))
+        return max(self.tile_size, adaptive)
 
     def should_tile(self, width: int, height: int) -> bool:
         return max(width, height) > max(self.tile_size, self.min_side_to_tile)
@@ -112,7 +130,8 @@ class TiledDetector:
                 raise ValueError("Detector result size does not match the image")
             results.append(full)
 
-        tiles = compute_tiles(width, height, self.tile_size, self.overlap)
+        tile_sz = self.effective_tile_size(width, height)
+        tiles = compute_tiles(width, height, tile_sz, self.overlap)
         for tile in tiles:
             crop = prepared.crop((tile.x0, tile.y0, tile.x1, tile.y1))
             result = self.detector.detect_pil(crop)
@@ -127,18 +146,26 @@ class TiledDetector:
             self.last_tile_count += 1
 
         if self.merge == "wbf":
-            merged = fuse_detections(
-                results,
-                weights=[1.0] * len(results),
-                iou_threshold=self.iou_threshold,
-                max_detections=self.max_detections,
-            ).detections
+            merged = list(
+                fuse_detections(
+                    results,
+                    weights=[1.0] * len(results),
+                    iou_threshold=self.iou_threshold,
+                    max_detections=self.max_detections,
+                ).detections
+            )
         else:
             merged = class_wise_nms(
                 [detection for result in results for detection in result.detections],
                 iou_threshold=self.iou_threshold,
                 max_detections=self.max_detections,
             )
+            merged = suppress_coincident_cross_class(
+                merged,
+                iou_threshold=0.72,
+                max_detections=self.max_detections,
+            )
+            merged = suppress_cluster_boxes(merged)[: self.max_detections]
         return DetectionResult(
             tuple(merged), width, height, (time.perf_counter() - started) * 1000
         )
