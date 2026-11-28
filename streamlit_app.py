@@ -20,7 +20,6 @@ from src.app.detection_logic import (
 from src.app.detection_service import DetectionService
 from src.app.detection_settings import (
     DEFAULT_CLASSIFIER_PATH,
-    DETECTION_BACKENDS,
     DetectionWebSettings,
     detector_input_threshold,
     detector_problem,
@@ -42,12 +41,14 @@ st.set_page_config(
 )
 st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 
+WEB_DETECTION_BACKENDS = ("ssdlite", "yolo11s", "wbf")
+
 MODEL_NAMES = {
-    "ssdlite": "SSDLite320 V11 (Small-Anchor)",
+    "ssdlite": "SSDLite320 V11 (Nhẹ / Nhanh)",
+    "yolo11s": "YOLO11s V13 (Đơn tốt nhất)",
+    "wbf": "WBF V13 (Hợp nhất tốt nhất)",
     "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
     "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
-    "yolo11s": "YOLO11s V13 (Đa vật thể / Sắc)",
-    "wbf": "WBF V13 (SSD + Y11s V12 + V13)",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]
@@ -120,10 +121,15 @@ def main() -> None:
         st.stop()
 
     with st.sidebar:
+        sidebar_backends = (
+            WEB_DETECTION_BACKENDS
+            if settings.backend in WEB_DETECTION_BACKENDS
+            else (*WEB_DETECTION_BACKENDS, settings.backend)
+        )
         backend = st.selectbox(
             "Mô hình phát hiện",
-            DETECTION_BACKENDS,
-            index=DETECTION_BACKENDS.index(settings.backend),
+            sidebar_backends,
+            index=sidebar_backends.index(settings.backend),
             format_func=MODEL_NAMES.__getitem__,
         )
         confidence = st.slider(

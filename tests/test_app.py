@@ -121,6 +121,11 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
     entrypoint = Path(__file__).resolve().parents[1] / "streamlit_app.py"
     monkeypatch.setattr(sys, "argv", [str(entrypoint), "--device", "cpu"])
     app = AppTest.from_file(entrypoint, default_timeout=15).run()
+    assert list(app.sidebar.selectbox[0].options) == [
+        "SSDLite320 V11 (Nhẹ / Nhanh)",
+        "YOLO11s V13 (Đơn tốt nhất)",
+        "WBF V13 (Hợp nhất tốt nhất)",
+    ]
     app.file_uploader(key="classify_uploader").set_value(upload).run()
     assert app.subheader[0].value == "Kết quả phân loại: sample.png"
 
