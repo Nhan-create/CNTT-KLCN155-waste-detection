@@ -5,7 +5,8 @@
   "recommended_confidence_threshold": 0.35,
   "recommended_iou_threshold": 0.55,
   "checkpoints": {
-    "ssdlite": "artifacts/v11_upgrade/ssdlite320_v11/weights/best.pt",
+    "ssdlite_standalone": "artifacts/v11_upgrade/ssdlite320_v13/weights/best.pt",
+    "ssdlite_wbf_branch": "artifacts/v11_upgrade/ssdlite320_v11/weights/best.pt",
     "yolov8n": "artifacts/v11_upgrade/yolov8n_v11_sharp/weights/best.pt",
     "yolov8s": "artifacts/v11_upgrade/yolov8s_v11_s2/weights/best.pt",
     "yolo11s_v12": "artifacts/v11_upgrade/yolo11s_v12/weights/best.pt",

@@ -122,7 +122,7 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
     monkeypatch.setattr(sys, "argv", [str(entrypoint), "--device", "cpu"])
     app = AppTest.from_file(entrypoint, default_timeout=15).run()
     assert list(app.sidebar.selectbox[0].options) == [
-        "SSDLite320 V11 (Nhẹ / Nhanh)",
+        "SSDLite320 V13 (Nhẹ / Nhanh)",
         "YOLO11s V13 (Đơn tốt nhất)",
         "WBF V13 (Hợp nhất tốt nhất)",
     ]

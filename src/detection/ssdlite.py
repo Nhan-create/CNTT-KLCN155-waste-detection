@@ -9,7 +9,11 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
-from src.detection.fusion import suppress_cluster_boxes, suppress_coincident_cross_class
+from src.detection.fusion import (
+    suppress_cluster_boxes,
+    suppress_coincident_cross_class,
+    suppress_nested_same_class,
+)
 from src.detection.schema import DETECTION_CLASS_NAMES
 from src.detection.types import BoundingBox, Detection, DetectionResult
 from src.detection.yolo import DetectionError
@@ -220,7 +224,11 @@ class SSDLiteWasteDetector:
             raise DetectionError(f"Không đọc được checkpoint SSDLite: {error}") from error
         self._device = resolve_device(self.device)
         model.score_thresh = self.confidence_threshold
-        model.nms_thresh = self.iou_threshold
+        model.nms_thresh = (
+            min(self.iou_threshold, 0.45)
+            if self.confidence_threshold >= 0.15
+            else self.iou_threshold
+        )
         model.detections_per_img = self.max_detections
         self._model = model.to(self._device).eval()
         return self._model
@@ -251,8 +259,11 @@ class SSDLiteWasteDetector:
         )
         deduped = suppress_coincident_cross_class(
             result.detections,
-            iou_threshold=0.75,
+            iou_threshold=0.65 if self.confidence_threshold >= 0.15 else 0.75,
             max_detections=self.max_detections,
         )
-        deduped = suppress_cluster_boxes(deduped)[: self.max_detections]
+        deduped = suppress_cluster_boxes(deduped)
+        if self.confidence_threshold >= 0.15:
+            deduped = suppress_nested_same_class(deduped)
+        deduped = deduped[: self.max_detections]
         return DetectionResult(tuple(deduped), width, height, elapsed)

@@ -241,6 +241,29 @@ def count_zero_recall_classes(val_report: dict) -> list[str]:
     return out
 
 
+def collect_records_from_train_txt(train_txt: Path, source: str) -> list[dict]:
+    records = []
+    for raw in train_txt.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        img = Path(line)
+        if not img.is_file():
+            continue
+        lbl = img.parents[2] / "labels" / img.parent.name / f"{img.stem}.txt"
+        if not lbl.is_file():
+            lbl.parent.mkdir(parents=True, exist_ok=True)
+            lbl.write_text("", encoding="utf-8")
+        records.append(
+            {
+                "image": str(img.resolve()),
+                "labels": str(lbl.resolve()),
+                "source": source,
+            }
+        )
+    return records
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--epochs", type=int, default=20)
@@ -250,6 +273,9 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=14)
     parser.add_argument("--zoom-out-prob", type=float, default=0.10)
     parser.add_argument("--init-checkpoint", type=Path, default=S2_INIT_PATH)
+    parser.add_argument("--train-txt", type=Path, default=None, help="Optional YOLO train .txt list (e.g. detection_v13_dense_real/train_v13.txt)")
+    parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
+    parser.add_argument("--version", type=str, default="v11")
     parser.add_argument("--minimum-background-samples", type=int, default=32)
     args = parser.parse_args()
 
@@ -261,10 +287,16 @@ def main() -> None:
         torch.cuda.manual_seed_all(args.seed)
 
     device = resolve_device("auto")
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / "weights").mkdir(parents=True, exist_ok=True)
+    out_dir = args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "weights").mkdir(parents=True, exist_ok=True)
 
-    train_records = json.loads(V11_RECORDS.read_text(encoding="utf-8"))
+    if args.train_txt is not None:
+        train_records = collect_records_from_train_txt(args.train_txt, args.train_txt.parent.name)
+        dataset_ver = args.train_txt.parent.name
+    else:
+        train_records = json.loads(V11_RECORDS.read_text(encoding="utf-8"))
+        dataset_ver = "detection_v11_balanced"
     val_records = collect_split_records(V9_VAL_IMG_DIR, V9_VAL_LBL_DIR, "v9_val")
     test_records = collect_split_records(LOCKED_TEST_IMG_DIR, LOCKED_TEST_LBL_DIR, "locked_test")
     print(
@@ -327,11 +359,11 @@ def main() -> None:
         "image_size": 320,
         "anchor_min_ratio": anchor_min_ratio,
         "matcher_iou_threshold": matcher_iou,
-        "dataset_version": "detection_v11_balanced",
-        "initial_checkpoint": str(S2_INIT_PATH),
+        "dataset_version": dataset_ver,
+        "initial_checkpoint": str(args.init_checkpoint),
         "minimum_background_samples": args.minimum_background_samples,
         "freeze_batch_norm_statistics": True,
-        "version": "v11",
+        "version": args.version,
     }
 
     base_val = evaluate_detector(model, val_loader, device, confidence_threshold=0.35)
@@ -370,8 +402,8 @@ def main() -> None:
     best_src = "init"
     stale = 0
     best_val = base_val
-    best_path = OUT_DIR / "weights" / "best.pt"
-    last_path = OUT_DIR / "weights" / "last.pt"
+    best_path = out_dir / "weights" / "best.pt"
+    last_path = out_dir / "weights" / "last.pt"
     history = [{"epoch": 0, "src": "init", "validation": base_val, "score": round(best_score, 4), "zero_recall": base_zr}]
 
     _atomic_checkpoint(
@@ -437,7 +469,7 @@ def main() -> None:
                 "zero_recall": zr,
             }
         )
-        _atomic_json(OUT_DIR / "history.json", history)
+        _atomic_json(out_dir / "history.json", history)
         print(
             f"Ep {epoch:02d}/{args.epochs} ({elapsed:.1f}s) [{tag_src}] cls={train_losses.get('classification',0):.3f} "
             f"reg={train_losses.get('bbox_regression',0):.3f} | "
@@ -491,7 +523,7 @@ def main() -> None:
             "fp_boxes_per_image": round(fp_boxes / max(1, len(hn_imgs)), 4),
         },
     }
-    _atomic_json(OUT_DIR / "v11_ssdlite_summary.json", summary)
+    _atomic_json(out_dir / "v11_ssdlite_summary.json", summary)
     print("=== SSDLITE320 V11 SUMMARY ===", flush=True)
     print(
         json.dumps(

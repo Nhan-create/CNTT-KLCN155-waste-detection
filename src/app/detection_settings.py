@@ -12,6 +12,7 @@ from src.detection.schema import DETECTION_CLASS_NAMES
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / "artifacts"
 
+DEFAULT_SSDLITE_V13_PATH = ARTIFACTS / "v11_upgrade/ssdlite320_v13/weights/best.pt"
 DEFAULT_SSDLITE_V11_PATH = ARTIFACTS / "v11_upgrade/ssdlite320_v11/weights/best.pt"
 DEFAULT_SSDLITE_V9_SA_PATH = (
     ARTIFACTS / "autonomous_v9/task5b/stage2/S2_ssdlite320_smallanchor_20ep/weights/best.pt"
@@ -43,7 +44,15 @@ def _first_existing(*candidates: Path) -> Path:
 
 
 DEFAULT_SSDLITE_PATH = _first_existing(
+    DEFAULT_SSDLITE_V13_PATH,
     DEFAULT_SSDLITE_V11_PATH,
+    DEFAULT_SSDLITE_V9_SA_PATH,
+    DEFAULT_SSDLITE_V4_PATH,
+    DEFAULT_SSDLITE_V2_PATH,
+)
+DEFAULT_WBF_SSDLITE_PATH = _first_existing(
+    DEFAULT_SSDLITE_V11_PATH,
+    DEFAULT_SSDLITE_V13_PATH,
     DEFAULT_SSDLITE_V9_SA_PATH,
     DEFAULT_SSDLITE_V4_PATH,
     DEFAULT_SSDLITE_V2_PATH,
@@ -82,6 +91,7 @@ class DetectionWebSettings:
     backend: str = "ssdlite"
     secondary_model_path: Path | None = None
     tertiary_model_path: Path | None = None
+    ssdlite_model_path: Path = DEFAULT_SSDLITE_PATH
     yolov8n_model_path: Path = DEFAULT_YOLO_PATH
     yolov8s_model_path: Path = DEFAULT_YOLOV8S_PATH
     yolo11s_model_path: Path = DEFAULT_YOLO11S_PATH
@@ -255,6 +265,8 @@ def parse_detection_settings(
         default_path = values.yolov8s_detector or DEFAULT_YOLOV8S_PATH
     elif values.backend == "yolo11s":
         default_path = values.yolo11s_detector or DEFAULT_YOLO11S_PATH
+    elif values.backend == "wbf":
+        default_path = DEFAULT_WBF_SSDLITE_PATH
     else:
         default_path = DEFAULT_SSDLITE_PATH
     per_class, disabled = (), ()
@@ -283,6 +295,10 @@ def parse_detection_settings(
         backend=values.backend,
         secondary_model_path=resolved_secondary,
         tertiary_model_path=resolved_tertiary,
+        ssdlite_model_path=(
+            values.detector if values.backend == "ssdlite" and values.detector
+            else DEFAULT_SSDLITE_PATH
+        ),
         yolov8n_model_path=(
             values.detector if values.backend == "yolov8n" and values.detector
             else DEFAULT_YOLO_PATH
@@ -341,15 +357,15 @@ def paths_for_backend(
         return settings.yolov8s_model_path, None
     if backend == "yolo11s":
         return settings.yolo11s_model_path, None
-    ssdlite_path = (
-        settings.model_path
-        if settings.backend in ("ssdlite", "wbf")
-        else DEFAULT_SSDLITE_PATH
-    )
     if backend == "ssdlite":
-        return ssdlite_path, None
+        return settings.ssdlite_model_path, None
+    wbf_ssdlite = (
+        settings.model_path
+        if settings.backend == "wbf"
+        else DEFAULT_WBF_SSDLITE_PATH
+    )
     wbf_secondary = settings.secondary_model_path or DEFAULT_WBF_SECONDARY_PATH
-    return ssdlite_path, wbf_secondary
+    return wbf_ssdlite, wbf_secondary
 
 
 def tertiary_path_for_backend(
