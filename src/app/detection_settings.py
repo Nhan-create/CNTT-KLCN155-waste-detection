@@ -27,6 +27,7 @@ DEFAULT_YOLOV8S_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11_s2/weights/best.
 DEFAULT_YOLOV8S_V11_S1_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11/weights/best.pt"
 DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
 DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
+DEFAULT_YOLO11S_V14_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v14_s2/weights/best_v14.pt"
 DEFAULT_YOLO11S_V13_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v13/weights/best.pt"
 DEFAULT_YOLO11S_V12_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v12/weights/best.pt"
 DEFAULT_CLASSIFIER_V11_PATH = ARTIFACTS / "v11_upgrade/mobilenetv3_v11/best_model.pt"
@@ -70,6 +71,7 @@ DEFAULT_YOLOV8S_PATH = _first_existing(
     DEFAULT_YOLOV8S_V91_PATH,
 )
 DEFAULT_YOLO11S_PATH = _first_existing(
+    DEFAULT_YOLO11S_V14_PATH,
     DEFAULT_YOLO11S_V13_PATH,
     DEFAULT_YOLO11S_V12_PATH,
 )
@@ -101,11 +103,11 @@ class DetectionWebSettings:
     image_size: int | None = None
     max_detections: int = 100
     fusion_mode: str = "consensus"
-    fusion_weights: tuple[float, ...] = (0.58, 0.88, 1.00)
+    fusion_weights: tuple[float, ...] = (0.52, 0.86, 1.00)
     fusion_score_powers: tuple[float, ...] = (2.2, 1.0, 1.0)
-    fusion_coord_weights: tuple[float, ...] = (0.10, 0.42, 0.48)
-    fusion_single_factor: float = 0.75
-    fusion_agree_bonus: float = 0.22
+    fusion_coord_weights: tuple[float, ...] = (0.08, 0.37, 0.55)
+    fusion_single_factor: float = 0.45
+    fusion_agree_bonus: float = 0.26
     fusion_iou_threshold: float = 0.55
     fusion_input_threshold: float = 0.06
     per_class_thresholds: tuple[tuple[str, float], ...] = ()
@@ -117,7 +119,7 @@ class DetectionWebSettings:
     enable_two_stage: bool = False
     classifier_path: Path = DEFAULT_CLASSIFIER_PATH
     two_stage_padding: float = 0.10
-    two_stage_proposal_threshold: float = 0.08
+    two_stage_proposal_threshold: float = 0.12
     two_stage_scoring_mode: str = "blend"
     two_stage_blend_weight: float = 0.55
 

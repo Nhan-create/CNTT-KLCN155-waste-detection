@@ -120,7 +120,13 @@ def main() -> None:
     parser.add_argument("--tight-box", action="store_true", help="High-res 800px box-tightening fine-tune (box=10.5, dfl=2.2, mixup=0)")
     parser.add_argument("--imgsz", type=int, default=0, help="Override image size (default 640, or 800 for --tight-box)")
     parser.add_argument("--box-gain", type=float, default=0.0)
+    parser.add_argument("--cls-gain", type=float, default=0.0)
     parser.add_argument("--dfl-gain", type=float, default=0.0)
+    parser.add_argument("--close-mosaic", type=int, default=0)
+    parser.add_argument("--mosaic", type=float, default=-1.0)
+    parser.add_argument("--copy-paste", type=float, default=-1.0)
+    parser.add_argument("--patience", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--warm-start", type=Path, default=None, help="Optional explicit warm-start checkpoint")
     parser.add_argument("--reset-cls-bias", action="store_true", help="Reset Detect head class biases uniformly before fine-tuning")
     parser.add_argument("--run-name", type=str, default="")
@@ -196,16 +202,29 @@ def main() -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     box_gain = args.box_gain if args.box_gain > 0 else (10.5 if args.tight_box else 7.5)
+    cls_gain = args.cls_gain if args.cls_gain > 0 else 0.5
     dfl_gain = args.dfl_gain if args.dfl_gain > 0 else (2.2 if args.tight_box else 1.5)
+    close_mosaic = (
+        args.close_mosaic
+        if args.close_mosaic > 0
+        else (
+            max(8, args.epochs // 4)
+            if args.epochs >= 30
+            else (max(7, args.epochs // 2) if args.tight_box else max(5, args.epochs // 4))
+        )
+    )
+    copy_paste = args.copy_paste if args.copy_paste >= 0.0 else (0.0 if args.tight_box else 0.06)
+    mosaic = args.mosaic if args.mosaic >= 0.0 else (0.6 if args.tight_box else 1.0)
+    patience = args.patience if args.patience > 0 else (15 if args.epochs >= 35 else 10)
     model = YOLO(str(base_weights))
     model.train(
         data=str(data_yaml),
         epochs=args.epochs,
-        patience=15 if args.epochs >= 35 else 10,
+        patience=patience,
         imgsz=imgsz,
         batch=batch,
         device=0 if torch.cuda.is_available() else "cpu",
-        workers=2,
+        workers=args.workers,
         optimizer=args.optimizer,
         lr0=lr0,
         lrf=0.01 if args.optimizer == "SGD" else 0.03,
@@ -215,11 +234,12 @@ def main() -> None:
         cos_lr=True,
         amp=True,
         box=box_gain,
+        cls=cls_gain,
         dfl=dfl_gain,
-        mosaic=0.6 if args.tight_box else 1.0,
-        close_mosaic=max(8, args.epochs // 4) if args.epochs >= 30 else (max(7, args.epochs // 2) if args.tight_box else max(5, args.epochs // 4)),
+        mosaic=mosaic,
+        close_mosaic=close_mosaic,
         mixup=0.0 if args.tight_box else 0.05,
-        copy_paste=0.0 if args.tight_box else 0.06,
+        copy_paste=copy_paste,
         degrees=0.0 if (args.sharp or args.tight_box) else 15.0,
         perspective=0.0 if (args.sharp or args.tight_box) else 0.0005,
         translate=0.08 if args.tight_box else 0.10,
@@ -265,6 +285,7 @@ def main() -> None:
         split="val",
         imgsz=imgsz,
         batch=batch,
+        workers=args.workers,
         device=0 if torch.cuda.is_available() else "cpu",
         project=str(run_dir),
         name="eval_val_259",
@@ -277,6 +298,7 @@ def main() -> None:
         split="test",
         imgsz=imgsz,
         batch=batch,
+        workers=args.workers,
         device=0 if torch.cuda.is_available() else "cpu",
         project=str(run_dir),
         name="eval_locked_test_363",
