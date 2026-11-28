@@ -147,6 +147,13 @@ def suppress_nested_same_class(
             ):
                 duplicate = True
                 break
+            if (
+                cont >= 0.50
+                and box_iou(cand.box, other.box) >= 0.35
+                and gap >= 0.22
+            ):
+                duplicate = True
+                break
         if not duplicate:
             kept.append(cand)
     return kept
@@ -310,16 +317,154 @@ def fuse_detections(
     return DetectionResult(fused, width, height, elapsed)
 
 
-class FusionDetector:
-    """Bộ phát hiện kết hợp nhiều mô hình thành phần thông qua WBF."""
+def fuse_consensus_detections(
+    results: Sequence[DetectionResult],
+    *,
+    weights: Sequence[float] = (0.58, 0.88, 1.00),
+    score_powers: Sequence[float] | None = None,
+    coord_weights: Sequence[float] | None = None,
+    single_factor: float = 0.75,
+    agree_bonus: float = 0.22,
+    iou_threshold: float = 0.55,
+    confidence_threshold: float = 0.06,
+    output_threshold: float = 0.0,
+    max_detections: int = 100,
+    cross_class_iou_threshold: float | None = 0.70,
+    suppress_clusters: bool = True,
+) -> DetectionResult:
+    """Hợp nhất đa mô hình giữ recall (Damped Consensus WBF):
+    - Không chia tụt điểm mô hình mạnh đi N lần khi chỉ 1 mô hình bắt được vật thể.
+    - Giảm nhẹ nhiễu đơn lẻ bằng single_factor và cộng thưởng đồng thuận khi >=2 mô hình trùng khớp.
+    - Ưu tiên tọa độ khung bao từ mô hình độ phân giải cao theo coord_weights.
+    """
+    if not results or len(results) != len(weights):
+        raise ValueError("Provide one weight per detector result")
+    if any(not math.isfinite(w) or w <= 0 for w in weights):
+        raise ValueError("Fusion weights must be finite and positive")
+    powers = (
+        tuple(1.0 for _ in results)
+        if score_powers is None
+        else tuple(float(p) for p in score_powers)
+    )
+    if len(powers) != len(results) or any(not math.isfinite(p) or p <= 0 for p in powers):
+        raise ValueError("score_powers must match detector count and be finite positive")
+    c_weights = (
+        tuple(float(w) for w in weights)
+        if coord_weights is None
+        else tuple(float(w) for w in coord_weights)
+    )
+    if len(c_weights) != len(results) or any(not math.isfinite(w) or w <= 0 for w in c_weights):
+        raise ValueError("coord_weights must match detector count and be finite positive")
+    for value in (iou_threshold, confidence_threshold, output_threshold):
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("Fusion thresholds must lie in [0, 1]")
+    if max_detections <= 0:
+        raise ValueError("max_detections must be positive")
 
-    def __init__(self, detectors: Sequence[Detector], **fusion_options) -> None:
+    width, height = results[0].image_width, results[0].image_height
+    started = time.perf_counter()
+    candidates: list[tuple[int, float, int, BoundingBox]] = []
+    for model_idx, (result, scale, power) in enumerate(zip(results, weights, powers, strict=True)):
+        if (result.image_width, result.image_height) != (width, height):
+            raise ValueError("Cannot fuse boxes from different image dimensions")
+        for det in result.detections:
+            index = det.class_index
+            if index >= len(DETECTION_CLASS_NAMES) or det.class_id != DETECTION_CLASS_NAMES[index]:
+                raise ValueError(
+                    f"Fusion requires the {len(DETECTION_CLASS_NAMES)}-class detection taxonomy"
+                )
+            if det.confidence < confidence_threshold:
+                continue
+            raw_score = min(1.0, max(0.0, float(det.confidence)))
+            cal_score = min(1.0, float(scale) * (raw_score if power == 1.0 else (raw_score ** power)))
+            if cal_score < 0.03:
+                continue
+            candidates.append((index, cal_score, model_idx, det.box))
+
+    candidates.sort(key=lambda item: -item[1])
+    clusters: list[dict] = []
+    for cls_idx, cal_score, model_idx, box in candidates:
+        best_cluster = None
+        best_ov = 0.0
+        for cluster in clusters:
+            if cluster["cls"] != cls_idx:
+                continue
+            ov = box_iou(box, cluster["box"])
+            if ov >= iou_threshold and ov > best_ov:
+                best_ov = ov
+                best_cluster = cluster
+        if best_cluster is None:
+            clusters.append(
+                {"cls": cls_idx, "members": [(model_idx, cal_score, box)], "box": box}
+            )
+        else:
+            best_cluster["members"].append((model_idx, cal_score, box))
+            sw = sx1 = sy1 = sx2 = sy2 = 0.0
+            for m_idx, m_score, m_box in best_cluster["members"]:
+                wt = c_weights[m_idx] * max(0.05, m_score)
+                sw += wt
+                sx1 += wt * m_box.x1
+                sy1 += wt * m_box.y1
+                sx2 += wt * m_box.x2
+                sy2 += wt * m_box.y2
+            best_cluster["box"] = BoundingBox(sx1 / sw, sy1 / sw, sx2 / sw, sy2 / sw)
+
+    fused_rows: list[Detection] = []
+    for cluster in clusters:
+        per_model: dict[int, float] = {}
+        for m_idx, m_score, _ in cluster["members"]:
+            if m_idx not in per_model or m_score > per_model[m_idx]:
+                per_model[m_idx] = m_score
+        ordered_scores = sorted(per_model.values(), reverse=True)
+        if len(ordered_scores) == 1:
+            fused_score = ordered_scores[0] * single_factor
+        else:
+            fused_score = min(0.99, ordered_scores[0] + agree_bonus * sum(ordered_scores[1:]))
+        if fused_score < output_threshold:
+            continue
+        clipped = cluster["box"].clip(width, height)
+        if clipped is None:
+            continue
+        cls_idx = cluster["cls"]
+        fused_rows.append(
+            Detection(cls_idx, DETECTION_CLASS_NAMES[cls_idx], min(1.0, fused_score), clipped)
+        )
+
+    fused_rows.sort(key=lambda d: -d.confidence)
+    if cross_class_iou_threshold is not None:
+        fused_rows = suppress_coincident_cross_class(
+            fused_rows,
+            iou_threshold=cross_class_iou_threshold,
+            max_detections=max_detections,
+        )
+    if suppress_clusters:
+        fused_rows = suppress_cluster_boxes(fused_rows)
+    if output_threshold >= 0.15:
+        fused_rows = suppress_nested_same_class(fused_rows)
+    fused = tuple(fused_rows[:max_detections])
+    elapsed = (time.perf_counter() - started) * 1000.0
+    if all(result.inference_ms is not None for result in results):
+        elapsed += sum(result.inference_ms for result in results if result.inference_ms is not None)
+    return DetectionResult(fused, width, height, elapsed)
+
+
+class FusionDetector:
+    """Bộ phát hiện kết hợp nhiều mô hình thành phần thông qua WBF hoặc Consensus WBF."""
+
+    def __init__(
+        self,
+        detectors: Sequence[Detector],
+        *,
+        fusion_mode: str = "avg",
+        **fusion_options,
+    ) -> None:
         self.detectors = tuple(detectors)
+        self.fusion_mode = fusion_mode
         self.fusion_options = fusion_options
 
     def detect_pil(self, image: Image.Image) -> DetectionResult:
         prepared = ImageOps.exif_transpose(image).convert("RGB")
-        return fuse_detections(
-            [detector.detect_pil(prepared) for detector in self.detectors],
-            **self.fusion_options,
-        )
+        outputs = [detector.detect_pil(prepared) for detector in self.detectors]
+        if self.fusion_mode == "consensus":
+            return fuse_consensus_detections(outputs, **self.fusion_options)
+        return fuse_detections(outputs, **self.fusion_options)

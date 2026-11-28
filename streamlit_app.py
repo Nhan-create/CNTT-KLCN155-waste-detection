@@ -46,8 +46,8 @@ MODEL_NAMES = {
     "ssdlite": "SSDLite320 V11 (Small-Anchor)",
     "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
     "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
-    "yolo11s": "YOLO11s V12 (Chính xác / Sắc nét)",
-    "wbf": "WBF V12 (SSD + YOLOv8n + YOLO11s)",
+    "yolo11s": "YOLO11s V13 (Đa vật thể / Sắc)",
+    "wbf": "WBF V13 (SSD + Y11s V12 + V13)",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]
@@ -88,6 +88,10 @@ def cached_detector(
         fusion_score_powers=settings.fusion_score_powers,
         fusion_iou_threshold=settings.fusion_iou_threshold,
         fusion_input_threshold=settings.fusion_input_threshold,
+        fusion_mode=settings.fusion_mode,
+        fusion_single_factor=settings.fusion_single_factor,
+        fusion_agree_bonus=settings.fusion_agree_bonus,
+        fusion_coord_weights=settings.fusion_coord_weights,
     )
     classifier = None
     if settings.enable_two_stage:

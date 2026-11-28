@@ -1,0 +1,49 @@
+{
+  "version": "v13_recommended",
+  "description": "V13 Dense-Real Breakthrough: YOLO11s V13 trained on 5,764 leak-free dense-real images (22,229 boxes: V12 clean + 164 dHash-clean task8 outdoor + 1,100 cleaned CC-BY-4.0 GC3 recyclables + 900 alpha-matted crowded bin/pile scenes) + Damped Consensus-Boosted WBF V13 (SSDLite320 V11 + YOLO11s V12 + YOLO11s V13).",
+  "recommended_backend": "wbf",
+  "recommended_confidence_threshold": 0.35,
+  "recommended_iou_threshold": 0.55,
+  "checkpoints": {
+    "ssdlite": "artifacts/v11_upgrade/ssdlite320_v11/weights/best.pt",
+    "yolov8n": "artifacts/v11_upgrade/yolov8n_v11_sharp/weights/best.pt",
+    "yolov8s": "artifacts/v11_upgrade/yolov8s_v11_s2/weights/best.pt",
+    "yolo11s_v12": "artifacts/v11_upgrade/yolo11s_v12/weights/best.pt",
+    "yolo11s_v13": "artifacts/v11_upgrade/yolo11s_v13/weights/best.pt",
+    "classifier": "artifacts/v11_upgrade/mobilenetv3_v11/best_model.pt"
+  },
+  "wbf_v13_consensus": {
+    "models": ["ssdlite", "yolo11s_v12", "yolo11s_v13"],
+    "fusion_mode": "consensus",
+    "scales": [0.58, 0.88, 1.00],
+    "score_powers": [2.2, 1.0, 1.0],
+    "coord_weights": [0.10, 0.42, 0.48],
+    "single_factor": 0.75,
+    "agree_bonus": 0.22,
+    "iou_threshold": 0.55,
+    "input_threshold": 0.06
+  },
+  "verified_metrics": {
+    "yolo11s_v13_ultralytics": {
+      "val_259_map50": 0.3656,
+      "val_259_map50_95": 0.2454,
+      "val_259_macro_f1": 0.4253,
+      "val_259_recall": 0.3924,
+      "locked_test_363_map50": 0.2148,
+      "locked_test_363_map50_95": 0.1486,
+      "locked_test_metal_ap50": 0.4935,
+      "locked_test_cardboard_ap50": 0.2725,
+      "locked_test_paper_ap50": 0.1080,
+      "locked_test_biological_ap50": 0.1306
+    },
+    "wbf_v13_consensus_cocoeval_conf005": {
+      "val_259_map50": 0.3495,
+      "val_259_map75": 0.2398,
+      "val_259_map50_95": 0.2356,
+      "locked_test_363_map50": 0.2251,
+      "locked_test_363_map75": 0.1786,
+      "locked_test_363_map50_95": 0.1590,
+      "hard_neg_40_conf_035_fp_per_img": 0.55
+    }
+  }
+}

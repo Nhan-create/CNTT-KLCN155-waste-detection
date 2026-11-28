@@ -13,6 +13,10 @@ def create_detector(
     fusion_weights: tuple[float, ...] = (0.40, 0.60), fusion_iou_threshold: float = 0.55,
     fusion_input_threshold: float | None = None,
     fusion_score_powers: tuple[float, ...] | None = None,
+    fusion_mode: str = "consensus",
+    fusion_single_factor: float = 0.75,
+    fusion_agree_bonus: float = 0.22,
+    fusion_coord_weights: tuple[float, ...] | None = None,
 ):
     from src.detection.ssdlite import SSDLiteWasteDetector
     from src.detection.yolo import WasteDetector
@@ -38,6 +42,31 @@ def create_detector(
     if tertiary_model_path is not None:
         detectors.append(WasteDetector(tertiary_model_path, image_size=image_size, **options))
     count = len(detectors)
+    if count == 3 and fusion_mode == "consensus":
+        weights = fusion_weights if len(fusion_weights) == 3 else (0.58, 0.88, 1.00)
+        powers = (
+            fusion_score_powers
+            if fusion_score_powers is not None and len(fusion_score_powers) == 3
+            else (2.2, 1.0, 1.0)
+        )
+        c_weights = (
+            fusion_coord_weights
+            if fusion_coord_weights is not None and len(fusion_coord_weights) == 3
+            else (0.10, 0.42, 0.48)
+        )
+        return FusionDetector(
+            tuple(detectors),
+            fusion_mode="consensus",
+            weights=weights,
+            score_powers=powers,
+            coord_weights=c_weights,
+            single_factor=fusion_single_factor,
+            agree_bonus=fusion_agree_bonus,
+            iou_threshold=fusion_iou_threshold,
+            confidence_threshold=input_threshold,
+            output_threshold=confidence_threshold,
+            max_detections=max_detections,
+        )
     if count == 3:
         weights = fusion_weights if len(fusion_weights) == 3 else (0.30, 0.30, 0.40)
         powers = (
@@ -56,6 +85,7 @@ def create_detector(
         coord_ref, coord_alpha = 1, 0.65
     return FusionDetector(
         tuple(detectors),
+        fusion_mode="avg",
         weights=weights, score_powers=powers,
         iou_threshold=fusion_iou_threshold,
         confidence_threshold=input_threshold, output_threshold=confidence_threshold,

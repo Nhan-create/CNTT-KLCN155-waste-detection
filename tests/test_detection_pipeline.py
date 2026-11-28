@@ -9,6 +9,7 @@ from src.app.detection_logic import apply_class_thresholds, build_detection_pipe
 from src.app.detection_settings import parse_detection_settings
 from src.detection.fusion import (
     class_wise_nms,
+    fuse_consensus_detections,
     fuse_detections,
     suppress_cluster_boxes,
     suppress_coincident_cross_class,
@@ -96,6 +97,31 @@ def test_class_wise_nms_and_wbf_fusion() -> None:
     assert fused_3m.detections[0].class_id == "plastic"
     assert fused_3m.detections[0].box.x1 > 11.5
     assert fused_3m.detections[0].box.x2 < 98.5
+
+    # Damped Consensus WBF V13 preserves strong single-model recall & boosts multi-model consensus
+    empty = DetectionResult((), 200, 200, 5.0)
+    solo_y13 = DetectionResult((Detection(7, "plastic", 0.80, BoundingBox(15, 15, 95, 95)),), 200, 200, 5.0)
+    cons_solo = fuse_consensus_detections(
+        [empty, empty, solo_y13],
+        weights=(0.58, 0.88, 1.00),
+        score_powers=(2.2, 1.0, 1.0),
+        single_factor=0.75,
+        agree_bonus=0.22,
+        output_threshold=0.35,
+    )
+    assert len(cons_solo.detections) == 1
+    assert cons_solo.detections[0].confidence == pytest.approx(0.60, rel=1e-2)
+    cons_agreed = fuse_consensus_detections(
+        [coarse_ssd, sharp_yolo, sharp_y11s],
+        weights=(0.58, 0.88, 1.00),
+        score_powers=(2.2, 1.0, 1.0),
+        coord_weights=(0.10, 0.42, 0.48),
+        single_factor=0.75,
+        agree_bonus=0.22,
+        output_threshold=0.35,
+    )
+    assert len(cons_agreed.detections) == 1
+    assert cons_agreed.detections[0].confidence > 0.90
 
 
 def test_tiled_detector_merges_overlapping_windows() -> None:
