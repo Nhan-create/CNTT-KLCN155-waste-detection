@@ -44,9 +44,9 @@ st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 WEB_DETECTION_BACKENDS = ("ssdlite", "yolo11s", "wbf")
 
 MODEL_NAMES = {
-    "ssdlite": "SSDLite320 V13 (Nhẹ / Nhanh)",
-    "yolo11s": "YOLO11s V14 (Đơn tốt nhất)",
-    "wbf": "WBF V14 (Hợp nhất tốt nhất)",
+    "ssdlite": "SSDLite512 V15 (Nhẹ / Nhanh)",
+    "yolo11s": "YOLO11s V15 (Đơn tốt nhất)",
+    "wbf": "WBF V15 (Hợp nhất tốt nhất)",
     "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
     "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
 }

@@ -12,6 +12,7 @@ from src.detection.schema import DETECTION_CLASS_NAMES
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / "artifacts"
 
+DEFAULT_SSDLITE_V15_PATH = ARTIFACTS / "v11_upgrade/ssdlite512_v15/weights/best.pt"
 DEFAULT_SSDLITE_V13_PATH = ARTIFACTS / "v11_upgrade/ssdlite320_v13/weights/best.pt"
 DEFAULT_SSDLITE_V11_PATH = ARTIFACTS / "v11_upgrade/ssdlite320_v11/weights/best.pt"
 DEFAULT_SSDLITE_V9_SA_PATH = (
@@ -27,9 +28,11 @@ DEFAULT_YOLOV8S_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11_s2/weights/best.
 DEFAULT_YOLOV8S_V11_S1_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11/weights/best.pt"
 DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
 DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
+DEFAULT_YOLO11S_V15_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v15_s2/weights/best_v15.pt"
 DEFAULT_YOLO11S_V14_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v14_s2/weights/best_v14.pt"
 DEFAULT_YOLO11S_V13_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v13/weights/best.pt"
 DEFAULT_YOLO11S_V12_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v12/weights/best.pt"
+DEFAULT_YOLO11M_V15_PATH = ARTIFACTS / "v11_upgrade/yolo11m_v15/weights/best.pt"
 DEFAULT_CLASSIFIER_V11_PATH = ARTIFACTS / "v11_upgrade/mobilenetv3_v11/best_model.pt"
 DEFAULT_CLASSIFIER_V9_PATH = (
     ARTIFACTS / "autonomous_v9/task5a/E5A_5_mobilenetv3_v9_field_calibrated/best_model.pt"
@@ -45,15 +48,15 @@ def _first_existing(*candidates: Path) -> Path:
 
 
 DEFAULT_SSDLITE_PATH = _first_existing(
-    DEFAULT_SSDLITE_V13_PATH,
+    DEFAULT_SSDLITE_V15_PATH,
     DEFAULT_SSDLITE_V11_PATH,
     DEFAULT_SSDLITE_V9_SA_PATH,
     DEFAULT_SSDLITE_V4_PATH,
     DEFAULT_SSDLITE_V2_PATH,
 )
 DEFAULT_WBF_SSDLITE_PATH = _first_existing(
+    DEFAULT_SSDLITE_V15_PATH,
     DEFAULT_SSDLITE_V11_PATH,
-    DEFAULT_SSDLITE_V13_PATH,
     DEFAULT_SSDLITE_V9_SA_PATH,
     DEFAULT_SSDLITE_V4_PATH,
     DEFAULT_SSDLITE_V2_PATH,
@@ -71,11 +74,13 @@ DEFAULT_YOLOV8S_PATH = _first_existing(
     DEFAULT_YOLOV8S_V91_PATH,
 )
 DEFAULT_YOLO11S_PATH = _first_existing(
+    DEFAULT_YOLO11S_V15_PATH,
     DEFAULT_YOLO11S_V14_PATH,
     DEFAULT_YOLO11S_V13_PATH,
     DEFAULT_YOLO11S_V12_PATH,
 )
 DEFAULT_WBF_SECONDARY_PATH = _first_existing(
+    DEFAULT_YOLO11S_V14_PATH,
     DEFAULT_YOLO11S_V12_PATH,
     DEFAULT_YOLO_PATH,
 )
@@ -103,11 +108,11 @@ class DetectionWebSettings:
     image_size: int | None = None
     max_detections: int = 100
     fusion_mode: str = "consensus"
-    fusion_weights: tuple[float, ...] = (0.52, 0.86, 1.00)
-    fusion_score_powers: tuple[float, ...] = (2.2, 1.0, 1.0)
-    fusion_coord_weights: tuple[float, ...] = (0.08, 0.37, 0.55)
-    fusion_single_factor: float = 0.45
-    fusion_agree_bonus: float = 0.26
+    fusion_weights: tuple[float, ...] = (0.62, 0.95, 1.00)
+    fusion_score_powers: tuple[float, ...] = (1.5, 1.0, 1.0)
+    fusion_coord_weights: tuple[float, ...] = (0.12, 0.42, 0.46)
+    fusion_single_factor: float = 0.78
+    fusion_agree_bonus: float = 0.20
     fusion_iou_threshold: float = 0.55
     fusion_input_threshold: float = 0.06
     per_class_thresholds: tuple[tuple[str, float], ...] = ()

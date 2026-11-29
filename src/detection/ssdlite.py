@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,28 +27,50 @@ def build_ssdlite(
     pretrained: bool = False,
     backbone_weights: Path | str | None = None,
     num_classes: int | None = None,
+    image_size: int = 320,
     anchor_min_ratio: float | None = None,
+    anchor_scales: Sequence[float] | None = None,
     matcher_iou_threshold: float | None = None,
 ) -> Any:
-    """Khởi tạo kiến trúc SSDLite320-MobileNetV3-Large với số lớp đầu ra (cộng lớp nền 0)."""
+    """Khởi tạo kiến trúc SSDLite-MobileNetV3-Large với kích thước ảnh và bộ anchor tùy chọn."""
     try:
         from torchvision.models.detection import (
             SSDLite320_MobileNet_V3_Large_Weights,
             ssdlite320_mobilenet_v3_large,
         )
         from torchvision.models.detection.anchor_utils import DefaultBoxGenerator
+        from torchvision.models.detection.transform import GeneralizedRCNNTransform
     except ImportError as error:
         raise DetectionError("Cần cài torch và torchvision để dùng SSDLite") from error
 
     foreground = len(DETECTION_CLASS_NAMES) if num_classes is None else int(num_classes)
     if foreground < 1:
         raise ValueError("num_classes must be positive")
+    resolved_size = int(image_size)
+    if resolved_size < 224 or resolved_size % 32 != 0:
+        raise ValueError("image_size của SSDLite phải >= 224 và chia hết cho 32")
     model = ssdlite320_mobilenet_v3_large(
         weights=None,
         weights_backbone=None,
         num_classes=foreground + 1,
     )
-    if anchor_min_ratio is not None:
+    if resolved_size != 320:
+        model.transform = GeneralizedRCNNTransform(
+            (resolved_size,),
+            resolved_size,
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            fixed_size=(resolved_size, resolved_size),
+        )
+    if anchor_scales is not None:
+        scales = [float(s) for s in anchor_scales]
+        if len(scales) != 7 or any(not (0.01 <= s <= 1.0) for s in scales) or scales != sorted(scales):
+            raise ValueError("anchor_scales phải gồm 7 giá trị tăng dần trong [0.01, 1.0]")
+        model.anchor_generator = DefaultBoxGenerator(
+            [[2, 3] for _ in range(6)],
+            scales=scales,
+        )
+    elif anchor_min_ratio is not None:
         if not 0.01 <= float(anchor_min_ratio) < 0.95:
             raise ValueError("anchor_min_ratio must lie in [0.01, 0.95)")
         model.anchor_generator = DefaultBoxGenerator(
@@ -164,7 +187,7 @@ def tensor_detections(
 
 
 class SSDLiteWasteDetector:
-    """Bộ phát hiện SSDLite320-MobileNetV3-Large nạp lười (lazy-loading)."""
+    """Bộ phát hiện SSDLite-MobileNetV3-Large nạp lười (hỗ trợ 320px và 512px)."""
 
     def __init__(
         self,
@@ -173,11 +196,11 @@ class SSDLiteWasteDetector:
         device: str = "auto",
         confidence_threshold: float = 0.35,
         iou_threshold: float = 0.55,
-        image_size: int = 320,
+        image_size: int | None = None,
         max_detections: int = 100,
     ) -> None:
-        if image_size != 320:
-            raise ValueError("SSDLite320 có kích thước đầu vào cố định 320")
+        if image_size is not None and (int(image_size) < 224 or int(image_size) % 32 != 0):
+            raise ValueError("image_size của SSDLite phải >= 224 và chia hết cho 32")
         if not 0 <= confidence_threshold <= 1 or not 0 <= iou_threshold <= 1:
             raise ValueError("confidence_threshold và iou_threshold phải thuộc [0, 1]")
         if max_detections <= 0:
@@ -187,7 +210,8 @@ class SSDLiteWasteDetector:
         self.confidence_threshold = confidence_threshold
         self.iou_threshold = iou_threshold
         self.max_detections = max_detections
-        self.image_size = image_size
+        self._requested_image_size = int(image_size) if image_size is not None else None
+        self.image_size = self._requested_image_size or 320
         self._model = None
         self._device = None
 
@@ -214,10 +238,24 @@ class SSDLiteWasteDetector:
                 or int(checkpoint.get("epoch", 0)) < 1
             ):
                 raise DetectionError("Checkpoint SSDLite sai kiến trúc/nhãn hoặc chưa huấn luyện")
+            ckpt_image_size = int(metadata.get("image_size", 320))
+            effective_size = (
+                self._requested_image_size
+                if self._requested_image_size is not None
+                else ckpt_image_size
+            )
             raw_min_ratio = metadata.get("anchor_min_ratio")
             anchor_min_ratio = float(raw_min_ratio) if raw_min_ratio is not None else None
-            model = build_ssdlite(pretrained=False, anchor_min_ratio=anchor_min_ratio)
+            raw_scales = metadata.get("anchor_scales")
+            anchor_scales = [float(s) for s in raw_scales] if raw_scales is not None else None
+            model = build_ssdlite(
+                pretrained=False,
+                image_size=effective_size,
+                anchor_min_ratio=anchor_min_ratio,
+                anchor_scales=anchor_scales,
+            )
             model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+            self.image_size = effective_size
         except DetectionError:
             raise
         except Exception as error:

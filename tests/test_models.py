@@ -53,9 +53,43 @@ def test_mobilenetv3_large_builds_and_roundtrips_checkpoint(tmp_path: Path) -> N
     assert len(pred.topk) == 3
 
 
-def test_ssdlite_builder_and_tensor_conversion() -> None:
+def test_ssdlite_builder_and_tensor_conversion(tmp_path: Path) -> None:
+    from src.detection.ssdlite import ARCHITECTURE, SSDLiteWasteDetector
+
     model = build_ssdlite(pretrained=False, num_classes=10)
     assert model is not None
+    scales = [0.038, 0.095, 0.195, 0.36, 0.58, 0.80, 0.96]
+    model_512 = build_ssdlite(
+        pretrained=False,
+        num_classes=10,
+        image_size=512,
+        anchor_scales=scales,
+    )
+    assert model_512.transform.fixed_size == (512, 512)
+    assert list(model_512.anchor_generator.scales) == scales
+
+    ckpt_path = tmp_path / "ssdlite512_test.pt"
+    torch.save(
+        {
+            "epoch": 1,
+            "model_state_dict": model_512.state_dict(),
+            "metadata": {
+                "architecture": ARCHITECTURE,
+                "backend": "ssdlite",
+                "class_names": list(DETECTION_CLASS_NAMES),
+                "background_index": 0,
+                "trained": True,
+                "image_size": 512,
+                "anchor_scales": scales,
+            },
+        },
+        ckpt_path,
+    )
+    det = SSDLiteWasteDetector(ckpt_path, device="cpu", confidence_threshold=0.5)
+    out = det.detect_pil(Image.new("RGB", (64, 64), (120, 120, 120)))
+    assert det.image_size == 512
+    assert out.image_width == 64
+
     fake_output = {
         "boxes": torch.tensor([[10.0, 15.0, 80.0, 90.0]]),
         "scores": torch.tensor([0.85]),

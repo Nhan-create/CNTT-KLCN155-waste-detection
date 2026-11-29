@@ -103,6 +103,8 @@ def resolve_safe_batch(arch: str, requested_batch: int) -> int:
     free_bytes, total_bytes = torch.cuda.mem_get_info()
     free_mib = free_bytes / (1024 * 1024)
     print(f"Detected GPU free VRAM: {free_mib:.0f} MiB / {total_bytes / (1024*1024):.0f} MiB", flush=True)
+    if arch == "yolo11m":
+        return 4 if free_mib >= 2200 else 2
     if arch in ("yolov8s", "yolo11s"):
         return 8 if free_mib >= 2450 else 4
     return 16 if free_mib >= 3000 else (8 if free_mib >= 1500 else 4)
@@ -110,7 +112,7 @@ def resolve_safe_batch(arch: str, requested_batch: int) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arch", choices=("yolov8n", "yolov8s", "yolo11n", "yolo11s"), required=True)
+    parser.add_argument("--arch", choices=("yolov8n", "yolov8s", "yolo11n", "yolo11s", "yolo11m"), required=True)
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--batch", type=int, default=0, help="0 = auto-select based on free VRAM")
     parser.add_argument("--lr0", type=float, default=0.0)
@@ -125,6 +127,8 @@ def main() -> None:
     parser.add_argument("--close-mosaic", type=int, default=0)
     parser.add_argument("--mosaic", type=float, default=-1.0)
     parser.add_argument("--copy-paste", type=float, default=-1.0)
+    parser.add_argument("--scale", type=float, default=-1.0)
+    parser.add_argument("--nbs", type=int, default=64)
     parser.add_argument("--patience", type=int, default=0)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--warm-start", type=Path, default=None, help="Optional explicit warm-start checkpoint")
@@ -177,7 +181,7 @@ def main() -> None:
         fallback = warm_src
 
     if warm_src.is_file():
-        if warm_src.name in ("yolo11n.pt", "yolo11s.pt", "yolov8n.pt", "yolov8s.pt"):
+        if warm_src.name in ("yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolov8n.pt", "yolov8s.pt"):
             base_weights = warm_src
             print(f"Using official COCO pretrained weights: {base_weights}", flush=True)
         else:
@@ -243,7 +247,8 @@ def main() -> None:
         degrees=0.0 if (args.sharp or args.tight_box) else 15.0,
         perspective=0.0 if (args.sharp or args.tight_box) else 0.0005,
         translate=0.08 if args.tight_box else 0.10,
-        scale=0.35 if args.tight_box else 0.55,
+        scale=args.scale if args.scale >= 0.0 else (0.35 if args.tight_box else 0.55),
+        nbs=args.nbs,
         fliplr=0.5,
         flipud=0.0 if (args.sharp or args.tight_box) else 0.15,
         hsv_h=0.015,

@@ -24,8 +24,8 @@ def create_detector(
     options = dict(device=device, confidence_threshold=confidence_threshold,
                    iou_threshold=iou_threshold, max_detections=max_detections)
     if backend == "ssdlite":
-        return SSDLiteWasteDetector(model_path, image_size=320, **options)
-    if backend in ("yolov8n", "yolov8s", "yolo11n", "yolo11s"):
+        return SSDLiteWasteDetector(model_path, image_size=image_size, **options)
+    if backend in ("yolov8n", "yolov8s", "yolo11n", "yolo11s", "yolo11m"):
         return WasteDetector(
             model_path, image_size=image_size, expected_backend=backend, **options
         )
@@ -36,7 +36,7 @@ def create_detector(
     input_threshold = confidence_threshold if fusion_input_threshold is None else min(confidence_threshold, fusion_input_threshold)
     options["confidence_threshold"] = input_threshold
     detectors: list = [
-        SSDLiteWasteDetector(model_path, image_size=320, **options),
+        SSDLiteWasteDetector(model_path, image_size=image_size, **options),
         WasteDetector(secondary_model_path, image_size=image_size, **options),
     ]
     if tertiary_model_path is not None:
