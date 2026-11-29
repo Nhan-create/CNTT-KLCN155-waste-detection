@@ -80,11 +80,16 @@ class MobileNetClassifier:
 
     def __init__(
         self,
-        checkpoint_path: Path | str = "artifacts/official_run/best_model.pt",
+        checkpoint_path: Path | str | None = None,
         device: str = "auto",
         prefer_onnx: bool = True,
     ) -> None:
-        p = Path(checkpoint_path)
+        if checkpoint_path is None:
+            from src.app.detection_settings import DEFAULT_CLASSIFIER_PATH
+
+            p = DEFAULT_CLASSIFIER_PATH
+        else:
+            p = Path(checkpoint_path)
         if not p.is_file():
             raise FileNotFoundError(f"Classifier checkpoint not found: {p}")
 

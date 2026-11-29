@@ -1,0 +1,274 @@
+{
+  "elapsed_min": 3.39,
+  "calibrated_per_class_thresholds": {
+    "battery": 0.28,
+    "biological": 0.28,
+    "cardboard": 0.36,
+    "clothes": 0.28,
+    "glass": 0.52,
+    "metal": 0.48,
+    "paper": 0.32,
+    "plastic": 0.28,
+    "shoes": 0.36,
+    "trash": 0.3
+  },
+  "before_legacy_ssdlite_e4_test": {
+    "precision": 0.6003,
+    "recall": 0.2751,
+    "f1": 0.3773,
+    "localization_recall": 0.3721,
+    "class_accuracy_on_localized": 0.7392,
+    "missed_objects": 977,
+    "wrong_class_detections": 151
+  },
+  "before_legacy_wbf_e4_test": {
+    "precision": 0.7118,
+    "recall": 0.2635,
+    "f1": 0.3846,
+    "localization_recall": 0.3271,
+    "class_accuracy_on_localized": 0.8055,
+    "missed_objects": 1047,
+    "wrong_class_detections": 99
+  },
+  "after_v14_yolo11s_test": {
+    "precision": 0.5919,
+    "recall": 0.4017,
+    "f1": 0.4786,
+    "localization_recall": 0.5238,
+    "class_accuracy_on_localized": 0.7669,
+    "missed_objects": 741,
+    "wrong_class_detections": 190
+  },
+  "after_v14_wbf_consensus_test": {
+    "precision": 0.5998,
+    "recall": 0.4634,
+    "f1": 0.5228,
+    "localization_recall": 0.6118,
+    "class_accuracy_on_localized": 0.7574,
+    "missed_objects": 604,
+    "wrong_class_detections": 231
+  },
+  "after_v14_full_sahi_twostage_val": {
+    "images": 304,
+    "total_gt_objects": 1710,
+    "true_positives": 975,
+    "wrong_class_detections": 92,
+    "missed_objects": 643,
+    "background_fp": 297,
+    "precision": 0.7148,
+    "recall": 0.5702,
+    "f1": 0.6344,
+    "localization_recall": 0.624,
+    "class_accuracy_on_localized": 0.9138,
+    "top_confusions": {
+      "battery -> metal": 10,
+      "plastic -> metal": 9,
+      "glass -> metal": 8,
+      "paper -> plastic": 7,
+      "trash -> plastic": 6,
+      "plastic -> glass": 5,
+      "trash -> cardboard": 5,
+      "paper -> cardboard": 4,
+      "glass -> plastic": 3,
+      "battery -> plastic": 3,
+      "paper -> trash": 3,
+      "plastic -> trash": 3
+    },
+    "per_class": {
+      "battery": {
+        "gt": 132,
+        "tp": 79,
+        "pred": 95,
+        "precision": 0.8316,
+        "recall": 0.5985,
+        "f1": 0.696
+      },
+      "biological": {
+        "gt": 183,
+        "tp": 124,
+        "pred": 154,
+        "precision": 0.8052,
+        "recall": 0.6776,
+        "f1": 0.7359
+      },
+      "cardboard": {
+        "gt": 243,
+        "tp": 113,
+        "pred": 200,
+        "precision": 0.565,
+        "recall": 0.465,
+        "f1": 0.5102
+      },
+      "clothes": {
+        "gt": 36,
+        "tp": 31,
+        "pred": 34,
+        "precision": 0.9118,
+        "recall": 0.8611,
+        "f1": 0.8857
+      },
+      "glass": {
+        "gt": 203,
+        "tp": 153,
+        "pred": 175,
+        "precision": 0.8743,
+        "recall": 0.7537,
+        "f1": 0.8095
+      },
+      "metal": {
+        "gt": 245,
+        "tp": 177,
+        "pred": 244,
+        "precision": 0.7254,
+        "recall": 0.7224,
+        "f1": 0.7239
+      },
+      "paper": {
+        "gt": 237,
+        "tp": 108,
+        "pred": 172,
+        "precision": 0.6279,
+        "recall": 0.4557,
+        "f1": 0.5281
+      },
+      "plastic": {
+        "gt": 285,
+        "tp": 121,
+        "pred": 206,
+        "precision": 0.5874,
+        "recall": 0.4246,
+        "f1": 0.4929
+      },
+      "shoes": {
+        "gt": 78,
+        "tp": 65,
+        "pred": 68,
+        "precision": 0.9559,
+        "recall": 0.8333,
+        "f1": 0.8904
+      },
+      "trash": {
+        "gt": 68,
+        "tp": 4,
+        "pred": 16,
+        "precision": 0.25,
+        "recall": 0.0588,
+        "f1": 0.0952
+      }
+    }
+  },
+  "after_v14_full_sahi_twostage_test": {
+    "images": 281,
+    "total_gt_objects": 1556,
+    "true_positives": 812,
+    "wrong_class_detections": 146,
+    "missed_objects": 598,
+    "background_fp": 274,
+    "precision": 0.6591,
+    "recall": 0.5219,
+    "f1": 0.5825,
+    "localization_recall": 0.6157,
+    "class_accuracy_on_localized": 0.8476,
+    "top_confusions": {
+      "plastic -> metal": 24,
+      "battery -> metal": 13,
+      "plastic -> paper": 9,
+      "paper -> cardboard": 9,
+      "paper -> plastic": 8,
+      "trash -> plastic": 8,
+      "glass -> plastic": 6,
+      "trash -> cardboard": 6,
+      "biological -> glass": 5,
+      "paper -> metal": 4,
+      "paper -> biological": 4,
+      "cardboard -> plastic": 4
+    },
+    "per_class": {
+      "battery": {
+        "gt": 125,
+        "tp": 73,
+        "pred": 85,
+        "precision": 0.8588,
+        "recall": 0.584,
+        "f1": 0.6952
+      },
+      "biological": {
+        "gt": 162,
+        "tp": 90,
+        "pred": 133,
+        "precision": 0.6767,
+        "recall": 0.5556,
+        "f1": 0.6102
+      },
+      "cardboard": {
+        "gt": 184,
+        "tp": 121,
+        "pred": 215,
+        "precision": 0.5628,
+        "recall": 0.6576,
+        "f1": 0.6065
+      },
+      "clothes": {
+        "gt": 36,
+        "tp": 33,
+        "pred": 33,
+        "precision": 1.0,
+        "recall": 0.9167,
+        "f1": 0.9565
+      },
+      "glass": {
+        "gt": 210,
+        "tp": 145,
+        "pred": 168,
+        "precision": 0.8631,
+        "recall": 0.6905,
+        "f1": 0.7672
+      },
+      "metal": {
+        "gt": 235,
+        "tp": 146,
+        "pred": 236,
+        "precision": 0.6186,
+        "recall": 0.6213,
+        "f1": 0.62
+      },
+      "paper": {
+        "gt": 218,
+        "tp": 78,
+        "pred": 134,
+        "precision": 0.5821,
+        "recall": 0.3578,
+        "f1": 0.4432
+      },
+      "plastic": {
+        "gt": 233,
+        "tp": 60,
+        "pred": 147,
+        "precision": 0.4082,
+        "recall": 0.2575,
+        "f1": 0.3158
+      },
+      "shoes": {
+        "gt": 80,
+        "tp": 62,
+        "pred": 70,
+        "precision": 0.8857,
+        "recall": 0.775,
+        "f1": 0.8267
+      },
+      "trash": {
+        "gt": 73,
+        "tp": 4,
+        "pred": 11,
+        "precision": 0.3636,
+        "recall": 0.0548,
+        "f1": 0.0952
+      }
+    }
+  },
+  "hard_negatives_eval": {
+    "num_images": 28,
+    "images_with_fp": 17,
+    "fp_per_image": 1.2857
+  }
+}

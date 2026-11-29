@@ -1,14 +1,14 @@
 {
   "per_class_thresholds": {
     "battery": 0.28,
-    "biological": 0.25,
-    "cardboard": 0.25,
-    "clothes": 0.35,
-    "glass": 0.25,
-    "metal": 0.25,
-    "paper": 0.25,
-    "plastic": 0.25,
-    "shoes": 0.35,
-    "trash": 0.28
+    "biological": 0.28,
+    "cardboard": 0.36,
+    "clothes": 0.28,
+    "glass": 0.52,
+    "metal": 0.48,
+    "paper": 0.32,
+    "plastic": 0.28,
+    "shoes": 0.36,
+    "trash": 0.3
   }
 }

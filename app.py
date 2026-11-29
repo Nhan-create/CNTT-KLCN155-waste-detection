@@ -18,7 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Classify ten waste categories with MobileNetV3-Large"
     )
     parser.add_argument("--checkpoint", required=True, type=Path)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     parser.add_argument("--confidence-threshold", type=float, default=0.55)
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument(

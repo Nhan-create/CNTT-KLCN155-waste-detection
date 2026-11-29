@@ -181,12 +181,25 @@ class WasteDetector:
         self._model = model
         return model
 
+    def _resolve_predict_device(self) -> str | None:
+        if self.device != "auto":
+            return self.device
+        import os
+        import torch
+
+        os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+        if torch.cuda.is_available():
+            return "0"
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return "mps"
+        return "cpu"
+
     def detect_pil(self, image: Image.Image) -> DetectionResult:
         """Chạy dự đoán YOLOv8n trên ảnh PIL (đã chuẩn hóa hướng xoay EXIF)."""
         model = self._ensure_loaded()
         prepared = ImageOps.exif_transpose(image).convert("RGB")
         width, height = prepared.size
-        device = None if self.device == "auto" else self.device
+        device = self._resolve_predict_device()
 
         started = time.perf_counter()
         results = model.predict(

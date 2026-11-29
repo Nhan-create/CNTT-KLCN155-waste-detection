@@ -269,3 +269,56 @@ def padded_crop_box(
     if right <= left or bottom <= top:
         return None
     return left, top, right, bottom
+
+
+def extract_context_square_crop(
+    image: Image.Image,
+    box: tuple[float, float, float, float] | BoundingBox,
+    pad_ratio: float = 0.14,
+    max_context_expand: float = 1.85,
+) -> Image.Image | None:
+    """Crop a detection with surrounding scene context while preserving object aspect ratio.
+
+    Instead of squashing tall bottles or flat paper strips directly into 224x224,
+    expands the shorter dimension using real neighboring pixels (up to max_context_expand)
+    and pads any remaining aspect gap using soft edge-border pixels.
+    """
+    w, h = image.size
+    valid = clip_and_validate_box(box, w, h)
+    if valid is None:
+        return None
+    cx = (valid.x1 + valid.x2) * 0.5
+    cy = (valid.y1 + valid.y2) * 0.5
+    bw = valid.width * (1.0 + 2.0 * pad_ratio)
+    bh = valid.height * (1.0 + 2.0 * pad_ratio)
+    target_side = max(bw, bh)
+    expand_w = min(target_side, bw * max_context_expand)
+    expand_h = min(target_side, bh * max_context_expand)
+
+    left = max(0, int(math.floor(cx - expand_w * 0.5)))
+    right = min(w, int(math.ceil(cx + expand_w * 0.5)))
+    top = max(0, int(math.floor(cy - expand_h * 0.5)))
+    bottom = min(h, int(math.ceil(cy + expand_h * 0.5)))
+    if right <= left or bottom <= top:
+        return None
+
+    crop = image.crop((left, top, right, bottom)).convert("RGB")
+    cw, ch = crop.size
+    side = max(cw, ch)
+    if side <= 0 or abs(cw - ch) <= max(2, int(side * 0.08)):
+        return crop
+
+    # Edge-color fill avoids unnatural grey/black letterbox bars
+    import numpy as np
+
+    arr = np.asarray(crop, dtype=np.uint8)
+    pad_l = (side - cw) // 2
+    pad_r = side - cw - pad_l
+    pad_t = (side - ch) // 2
+    pad_b = side - ch - pad_t
+    padded = np.pad(
+        arr,
+        ((pad_t, pad_b), (pad_l, pad_r), (0, 0)),
+        mode="edge",
+    )
+    return Image.fromarray(padded, mode="RGB")

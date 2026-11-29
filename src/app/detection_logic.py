@@ -141,6 +141,7 @@ def build_detection_pipeline(base_detector, settings, classifier=None):
             overlap=settings.tile_overlap,
             iou_threshold=settings.iou_threshold,
             max_detections=settings.max_detections,
+            adaptive=True,
         )
     if settings.enable_two_stage:
         from src.detection.two_stage import MobileNetBatchAdapter, TwoStageDetector

@@ -126,22 +126,45 @@ def main() -> None:
             if settings.backend in WEB_DETECTION_BACKENDS
             else (*WEB_DETECTION_BACKENDS, settings.backend)
         )
+        # In interactive user sessions (device=='auto' & no explicit CLI --backend),
+        # default to the strongest full ensemble (WBF + Adaptive SAHI + Smart Two-Stage)
+        interactive_auto = (
+            settings.device == "auto"
+            and "--backend" not in sys.argv[1:]
+            and settings.yolo11s_model_path.is_file()
+        )
+        initial_backend = "wbf" if interactive_auto and "wbf" in sidebar_backends else settings.backend
+        initial_conf = 0.28 if interactive_auto and "--confidence-threshold" not in sys.argv[1:] else settings.confidence_threshold
         backend = st.selectbox(
             "Mô hình phát hiện",
             sidebar_backends,
-            index=sidebar_backends.index(settings.backend),
+            index=sidebar_backends.index(initial_backend),
             format_func=MODEL_NAMES.__getitem__,
         )
         confidence = st.slider(
-            "Ngưỡng tin cậy", 0.0, 1.0, settings.confidence_threshold, step=0.01
+            "Ngưỡng tin cậy", 0.0, 1.0, initial_conf, step=0.01
         )
-        tiling = st.checkbox("Cắt ô ảnh (SAHI)", value=settings.enable_tiling)
+        tiling = st.checkbox(
+            "Cắt ô ảnh (SAHI)", value=True if interactive_auto else settings.enable_tiling
+        )
         two_stage = st.checkbox(
-            "Phân loại lại khung bao (Two-Stage)", value=settings.enable_two_stage
+            "Phân loại lại khung bao (Two-Stage)",
+            value=True if interactive_auto else settings.enable_two_stage,
         )
 
     model_path, secondary_path = paths_for_backend(settings, backend)
     tertiary_path = tertiary_path_for_backend(settings, backend)
+    auto_thr_file = Path(__file__).resolve().parent / "configs" / "detection_thresholds_calibrated.json"
+    active_per_class = settings.per_class_thresholds
+    if (
+        interactive_auto
+        and not active_per_class
+        and auto_thr_file.is_file()
+        and abs(confidence - initial_conf) < 1e-6
+    ):
+        from src.app.detection_settings import load_threshold_configuration
+
+        active_per_class, _ = load_threshold_configuration(auto_thr_file)
     settings = replace(
         settings,
         backend=backend,
@@ -149,6 +172,7 @@ def main() -> None:
         secondary_model_path=secondary_path,
         tertiary_model_path=tertiary_path,
         confidence_threshold=confidence,
+        per_class_thresholds=active_per_class,
         enable_tiling=tiling,
         enable_two_stage=two_stage,
     )

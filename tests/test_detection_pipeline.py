@@ -253,3 +253,72 @@ def test_per_class_threshold_filtering_and_smoother(tmp_path) -> None:
     )
     pipeline = build_detection_pipeline(object(), settings)
     assert pipeline is not None
+
+
+def test_v14_context_square_crop_adaptive_sahi_and_smart_guard() -> None:
+    from src.detection.coordinates import extract_context_square_crop
+
+    tall_img = Image.new("RGB", (300, 400), (180, 190, 200))
+    sq_crop = extract_context_square_crop(tall_img, BoundingBox(120, 60, 165, 290), pad_ratio=0.12)
+    assert sq_crop is not None
+    assert abs(sq_crop.width - sq_crop.height) <= 2
+
+    # Loose cross-class ghost box (e.g. coarse 320px SSDLite glass box around sharp 640px YOLO plastic box)
+    # with IoU ~0.58 and >0.20 score gap is suppressed in Consensus WBF
+    coarse_wrong = DetectionResult(
+        (Detection(4, "glass", 0.72, BoundingBox(8, 8, 108, 108)),), 200, 200, 4.0
+    )
+    sharp_right_a = DetectionResult(
+        (Detection(7, "plastic", 0.78, BoundingBox(16, 16, 94, 94)),), 200, 200, 5.0
+    )
+    sharp_right_b = DetectionResult(
+        (Detection(7, "plastic", 0.82, BoundingBox(15, 15, 95, 95)),), 200, 200, 5.0
+    )
+    cons_clean = fuse_consensus_detections(
+        [coarse_wrong, sharp_right_a, sharp_right_b],
+        weights=(0.55, 0.86, 1.00),
+        score_powers=(2.2, 1.0, 1.0),
+        output_threshold=0.25,
+    )
+    assert [d.class_id for d in cons_clean.detections] == ["plastic"]
+
+    # Adaptive SAHI tiles medium 620x480 scene even when tile_size=640
+    class MediumSceneDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            w, h = image.size
+            return DetectionResult(
+                (Detection(7, "plastic", 0.75, BoundingBox(10, 10, min(45, w), min(45, h))),),
+                w, h, 2.0,
+            )
+
+    adap = TiledDetector(MediumSceneDetector(), tile_size=640, adaptive=True)
+    adap_res = adap.detect_pil(Image.new("RGB", (620, 480)))
+    assert adap.last_tile_count >= 4
+    assert len(adap_res.detections) >= 1
+
+    # Smart Two-Stage Guard blocks weak marginal classifier override (0.53 vs 0.46) over strong detector (0.72)
+    class ConfidentPlasticDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (Detection(7, "plastic", 0.72, BoundingBox(20, 20, 90, 90)),),
+                image.width, image.height, 3.0,
+            )
+
+    class MarginalGlassClassifier:
+        class_names = DETECTION_CLASS_NAMES
+
+        def predict_proba(self, images):
+            row = [0.0] * len(DETECTION_CLASS_NAMES)
+            row[DETECTION_CLASS_NAMES.index("glass")] = 0.53
+            row[DETECTION_CLASS_NAMES.index("plastic")] = 0.47
+            return [row for _ in images]
+
+    smart_ts = TwoStageDetector(
+        ConfidentPlasticDetector(),
+        MarginalGlassClassifier(),
+        scoring_mode="blend",
+        blend_weight=0.55,
+    )
+    ts_out = smart_ts.detect_pil(Image.new("RGB", (140, 140)))
+    assert len(ts_out.detections) == 1
+    assert ts_out.detections[0].class_id == "plastic"

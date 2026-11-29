@@ -8,7 +8,11 @@ from typing import Protocol
 
 from PIL import Image
 
-from src.detection.coordinates import ensure_exif_orientation, padded_crop_box
+from src.detection.coordinates import (
+    ensure_exif_orientation,
+    extract_context_square_crop,
+    padded_crop_box,
+)
 from src.detection.fusion import (
     Detector,
     class_wise_nms,
@@ -127,35 +131,62 @@ class TwoStageDetector:
             batch = []
             crops = []
             for proposal in proposals[start : start + self.batch_size]:
-                crop_box = padded_crop_box(proposal.box, *image.size, self.pad_ratio)
-                if crop_box is not None:
+                crop_img = extract_context_square_crop(image, proposal.box, self.pad_ratio)
+                if crop_img is None:
+                    crop_box = padded_crop_box(proposal.box, *image.size, self.pad_ratio)
+                    if crop_box is not None:
+                        crop_img = image.crop(crop_box)
+                if crop_img is not None:
                     batch.append(proposal)
-                    crops.append(image.crop(crop_box))
+                    crops.append(crop_img)
             if not crops:
                 continue
 
             probabilities = self.classifier.predict_proba(crops)
+            det_to_cls_idx = {det_i: cls_i for cls_i, det_i in enumerate(self.mapping)}
             for proposal, row in zip(batch, probabilities, strict=True):
                 if len(row) != len(self.mapping) or any(not 0 <= p <= 1 for p in row):
                     raise ValueError("Invalid classifier probabilities")
                 ranks = sorted(range(len(row)), key=row.__getitem__, reverse=True)
                 best = ranks[0]
                 best_prob = float(row[best])
-                # Guard: if detector is very confident and classifier is unsure, preserve detector label
+                mapped_best = self.mapping[best]
+                det_prob_in_cls = float(row[det_to_cls_idx[proposal.class_index]])
+
+                # Smart Guard:
+                # 1. High-confidence detector with uncertain classifier -> keep detector untouched
+                # 2. Classifier disagrees with detector -> only flip class when classifier is decisive
+                #    (above override floor and clearly stronger than detector's own class probability)
                 if (
                     proposal.confidence >= self.detector_override_threshold
                     and best_prob < self.classifier_override_floor
                 ):
                     class_index = proposal.class_index
                     confidence = proposal.confidence
+                elif mapped_best != proposal.class_index and (
+                    best_prob < self.classifier_override_floor
+                    or (best_prob - det_prob_in_cls) < 0.12
+                    or (proposal.confidence >= 0.65 and best_prob < proposal.confidence - 0.12)
+                ):
+                    class_index = proposal.class_index
+                    support_prob = max(det_prob_in_cls, proposal.confidence * 0.85)
+                    if self.scoring_mode == "blend":
+                        raw_blend = (
+                            self.blend_weight * proposal.confidence
+                            + (1 - self.blend_weight) * support_prob
+                        )
+                        confidence = min(raw_blend, proposal.confidence * 1.35)
+                    else:
+                        confidence = proposal.confidence * max(0.5, support_prob)
                 else:
-                    class_index = self.mapping[best]
+                    class_index = mapped_best
                     confidence = proposal.confidence * best_prob
                     if self.scoring_mode == "blend":
-                        confidence = (
+                        raw_blend = (
                             self.blend_weight * proposal.confidence
                             + (1 - self.blend_weight) * best_prob
                         )
+                        confidence = min(raw_blend, proposal.confidence * 1.35)
                 if confidence < self.min_score:
                     continue
                 detection = Detection(

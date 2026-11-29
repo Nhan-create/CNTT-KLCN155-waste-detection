@@ -39,13 +39,25 @@ class Prediction:
 
 
 def _resolve_device(requested: str) -> torch.device:
+    import os
+
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+    mps_available = bool(
+        getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+    )
     normalized = requested.strip().lower()
     if normalized == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if normalized not in {"cpu", "cuda"}:
-        raise PredictionError("device must be one of: auto, cpu, cuda")
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if mps_available:
+            return torch.device("mps")
+        return torch.device("cpu")
+    if normalized not in {"cpu", "cuda", "mps"}:
+        raise PredictionError("device must be one of: auto, cpu, cuda, mps")
     if normalized == "cuda" and not torch.cuda.is_available():
         raise PredictionError("CUDA was requested but is not available")
+    if normalized == "mps" and not mps_available:
+        raise PredictionError("MPS was requested but is not available")
     return torch.device(normalized)
 
 
@@ -136,7 +148,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--image", "--input", dest="image", required=True, type=Path)
     parser.add_argument("--top-k", type=int, default=3)
     parser.add_argument("--confidence-threshold", type=float, default=0.55)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     return parser
 
 

@@ -42,25 +42,40 @@ def create_detector(
     if tertiary_model_path is not None:
         detectors.append(WasteDetector(tertiary_model_path, image_size=image_size, **options))
     count = len(detectors)
-    if count == 3 and fusion_mode == "consensus":
-        weights = fusion_weights if len(fusion_weights) == 3 else (0.58, 0.88, 1.00)
-        powers = (
-            fusion_score_powers
-            if fusion_score_powers is not None and len(fusion_score_powers) == 3
-            else (2.2, 1.0, 1.0)
-        )
-        c_weights = (
-            fusion_coord_weights
-            if fusion_coord_weights is not None and len(fusion_coord_weights) == 3
-            else (0.10, 0.42, 0.48)
-        )
+    if fusion_mode == "consensus" and count in (2, 3):
+        if count == 3:
+            weights = fusion_weights if len(fusion_weights) == 3 else (0.58, 0.88, 1.00)
+            powers = (
+                fusion_score_powers
+                if fusion_score_powers is not None and len(fusion_score_powers) == 3
+                else (2.2, 1.0, 1.0)
+            )
+            c_weights = (
+                fusion_coord_weights
+                if fusion_coord_weights is not None and len(fusion_coord_weights) == 3
+                else (0.10, 0.42, 0.48)
+            )
+            s_factor = fusion_single_factor
+        else:
+            weights = fusion_weights if len(fusion_weights) == 2 else (0.58, 1.00)
+            powers = (
+                fusion_score_powers
+                if fusion_score_powers is not None and len(fusion_score_powers) == 2
+                else (2.2, 1.0)
+            )
+            c_weights = (
+                fusion_coord_weights
+                if fusion_coord_weights is not None and len(fusion_coord_weights) == 2
+                else (0.12, 0.88)
+            )
+            s_factor = max(fusion_single_factor, 0.80)
         return FusionDetector(
             tuple(detectors),
             fusion_mode="consensus",
             weights=weights,
             score_powers=powers,
             coord_weights=c_weights,
-            single_factor=fusion_single_factor,
+            single_factor=s_factor,
             agree_bonus=fusion_agree_bonus,
             iou_threshold=fusion_iou_threshold,
             confidence_threshold=input_threshold,

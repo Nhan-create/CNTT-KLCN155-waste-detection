@@ -112,15 +112,27 @@ def build_ssdlite(
 
 
 def resolve_device(value: str) -> Any:
+    import os
     import torch
 
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+    mps_available = bool(
+        getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+    )
     if value == "auto":
-        value = "cuda:0" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            value = "cuda:0"
+        elif mps_available:
+            value = "mps"
+        else:
+            value = "cpu"
     if value.isdigit():
         value = f"cuda:{value}"
     device = torch.device(value)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise DetectionError("CUDA không khả dụng; chọn --device cpu hoặc cài PyTorch CUDA")
+    if device.type == "mps" and not mps_available:
+        raise DetectionError("MPS không khả dụng trên thiết bị này; chọn --device cpu")
     return device
 
 

@@ -7,7 +7,15 @@ from typing import Literal
 from PIL import Image
 
 from src.detection.coordinates import ensure_exif_orientation, tile_to_image
-from src.detection.fusion import Detector, class_wise_nms, fuse_detections
+from src.detection.fusion import (
+    Detector,
+    box_containment,
+    class_wise_nms,
+    fuse_detections,
+    suppress_cluster_boxes,
+    suppress_coincident_cross_class,
+    suppress_nested_same_class,
+)
 from src.detection.types import DetectionResult
 
 
@@ -73,6 +81,7 @@ class TiledDetector:
         merge: Literal["nms", "wbf"] = "nms",
         iou_threshold: float = 0.5,
         max_detections: int = 100,
+        adaptive: bool = False,
     ) -> None:
         if merge not in ("nms", "wbf"):
             raise ValueError("merge must be 'nms' or 'wbf'")
@@ -87,14 +96,25 @@ class TiledDetector:
         self.detector = detector
         self.tile_size = tile_size
         self.overlap = overlap
-        self.min_side_to_tile = min_side_to_tile or tile_size
+        self.min_side_to_tile = min_side_to_tile or (580 if adaptive else tile_size)
         self.include_full_image = include_full_image
         self.merge = merge
         self.iou_threshold = iou_threshold
         self.max_detections = max_detections
+        self.adaptive = adaptive
         self.last_tile_count = 0
 
+    def _effective_tile_size(self, width: int, height: int) -> int:
+        if not self.adaptive:
+            return self.tile_size
+        long_side = max(width, height)
+        if long_side <= self.tile_size:
+            return max(384, int(round(long_side * 0.68)))
+        return min(self.tile_size, max(416, int(round(long_side * 0.62))))
+
     def should_tile(self, width: int, height: int) -> bool:
+        if self.adaptive:
+            return max(width, height) >= self.min_side_to_tile
         return max(width, height) > max(self.tile_size, self.min_side_to_tile)
 
     def detect_pil(self, image: Image.Image) -> DetectionResult:
@@ -112,7 +132,10 @@ class TiledDetector:
                 raise ValueError("Detector result size does not match the image")
             results.append(full)
 
-        tiles = compute_tiles(width, height, self.tile_size, self.overlap)
+        eff_tile = self._effective_tile_size(width, height)
+        eff_overlap = max(self.overlap, 0.25) if self.adaptive else self.overlap
+        tiles = compute_tiles(width, height, eff_tile, eff_overlap)
+        full_boxes = full.detections if self.include_full_image else ()
         for tile in tiles:
             crop = prepared.crop((tile.x0, tile.y0, tile.x1, tile.y1))
             result = self.detector.detect_pil(crop)
@@ -122,23 +145,48 @@ class TiledDetector:
             for detection in result.detections:
                 box = tile_to_image(detection.box, (tile.x0, tile.y0), prepared.size)
                 if box is not None:
-                    detections.append(replace(detection, box=box))
+                    # Drop close-up tile sub-parts (e.g. shiny foil label/cap inside a full-image bottle)
+                    if full_boxes and any(
+                        fb.box.area > 0
+                        and box.area < 0.52 * fb.box.area
+                        and box_containment(box, fb.box) >= 0.85
+                        and fb.confidence >= detection.confidence - 0.08
+                        for fb in full_boxes
+                    ):
+                        continue
+                    # If a tile detection has zero overlap with any full-image proposal,
+                    # apply mild 0.88 damping to suppress zoomed empty-background texture flickers
+                    det_conf = detection.confidence
+                    if full_boxes is not None and self.include_full_image:
+                        from src.detection.fusion import box_iou
+
+                        if not any(box_iou(box, fb.box) >= 0.20 for fb in full_boxes):
+                            det_conf = det_conf * 0.88
+                    detections.append(replace(detection, box=box, confidence=det_conf))
             results.append(DetectionResult(tuple(detections), width, height))
             self.last_tile_count += 1
 
         if self.merge == "wbf":
-            merged = fuse_detections(
-                results,
-                weights=[1.0] * len(results),
-                iou_threshold=self.iou_threshold,
-                max_detections=self.max_detections,
-            ).detections
+            merged = list(
+                fuse_detections(
+                    results,
+                    weights=[1.0] * len(results),
+                    iou_threshold=self.iou_threshold,
+                    max_detections=self.max_detections,
+                ).detections
+            )
         else:
             merged = class_wise_nms(
                 [detection for result in results for detection in result.detections],
                 iou_threshold=self.iou_threshold,
                 max_detections=self.max_detections,
             )
+            if self.include_full_image:
+                merged = suppress_coincident_cross_class(
+                    merged, iou_threshold=0.70, max_detections=self.max_detections
+                )
+                merged = suppress_cluster_boxes(merged)
+                merged = suppress_nested_same_class(merged)[: self.max_detections]
         return DetectionResult(
             tuple(merged), width, height, (time.perf_counter() - started) * 1000
         )

@@ -437,6 +437,28 @@ def fuse_consensus_detections(
             iou_threshold=cross_class_iou_threshold,
             max_detections=max_detections,
         )
+        # Also drop loose cross-class ghost boxes (e.g. coarse 320px box vs tight 640px consensus box)
+        # when a much higher-confidence detection covers the same physical object.
+        pruned_ghosts: list[Detection] = []
+        for cand in fused_rows:
+            is_ghost = False
+            for strong in pruned_ghosts:
+                if strong.class_index == cand.class_index:
+                    continue
+                gap = strong.confidence - cand.confidence
+                if gap < 0.20:
+                    continue
+                ov = box_iou(strong.box, cand.box)
+                max_cont = max(
+                    box_containment(cand.box, strong.box),
+                    box_containment(strong.box, cand.box),
+                )
+                if ov >= 0.54 or (ov >= 0.44 and max_cont >= 0.82):
+                    is_ghost = True
+                    break
+            if not is_ghost:
+                pruned_ghosts.append(cand)
+        fused_rows = pruned_ghosts
     if suppress_clusters:
         fused_rows = suppress_cluster_boxes(fused_rows)
     if output_threshold >= 0.15:
