@@ -12,7 +12,10 @@ def test_prompt_mapping_stays_within_canonical_10_classes() -> None:
     assert PROMPT_TO_CLASS["person"] is None
     assert PROMPT_TO_CLASS["motorcycle"] is None
     assert PROMPT_TO_CLASS["plastic bag"] == DETECTION_CLASS_NAMES.index("plastic")
+    assert PROMPT_TO_CLASS["pile of plastic bags"] == DETECTION_CLASS_NAMES.index("plastic")
     assert PROMPT_TO_CLASS["garbage pile"] == DETECTION_CLASS_NAMES.index("trash")
+    assert PROMPT_TO_CLASS["garbage bag"] == DETECTION_CLASS_NAMES.index("trash")
+    assert PROMPT_TO_CLASS["street garbage"] == DETECTION_CLASS_NAMES.index("trash")
 
 
 def test_filter_suppresses_worn_clothes_and_keeps_discarded_pile() -> None:

@@ -12,7 +12,9 @@ Follows docs/ANNOTATION_CONTRACT_10CLS.md:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -47,6 +49,8 @@ PROMPT_TO_CLASS: dict[str, int | None] = {
     "cardboard box": 2,
     "flattened cardboard": 2,
     "corrugated cardboard": 2,
+    "broken cardboard box": 2,
+    "stack of cardboard": 2,
     "egg carton": 2,
     "milk carton": 2,
     # 3: clothes (discarded only — person-overlap guard applied below)
@@ -76,7 +80,12 @@ PROMPT_TO_CLASS: dict[str, int | None] = {
     "plastic bottle": 7,
     "plastic bag": 7,
     "plastic grocery bag": 7,
+    "white plastic bag": 7,
+    "blue plastic bag": 7,
+    "plastic trash bag": 7,
+    "pile of plastic bags": 7,
     "woven plastic sack": 7,
+    "plastic sack": 7,
     "plastic container": 7,
     "plastic cup": 7,
     "styrofoam box": 7,
@@ -87,11 +96,20 @@ PROMPT_TO_CLASS: dict[str, int | None] = {
     "discarded sandal": 8,
     "flip flop": 8,
     # 9: trash (sealed garbage bags, dense mixed garbage piles, masks, butts)
+    "garbage bag": 9,
+    "trash bag": 9,
+    "rubbish bag": 9,
     "black garbage bag": 9,
     "tied trash bag": 9,
+    "sack of garbage": 9,
     "pile of garbage": 9,
     "garbage pile": 9,
+    "rubbish pile": 9,
     "trash heap": 9,
+    "mound of trash": 9,
+    "street garbage": 9,
+    "dumped garbage": 9,
+    "overflowing trash": 9,
     "mixed litter": 9,
     "disposable face mask": 9,
     "cigarette butt": 9,
@@ -264,7 +282,7 @@ def run_yoloe_on_image(
 
     _collect(bgr_full, 0, 0)
 
-    if enable_tile and max(w, h) >= 480:
+    if enable_tile and max(w, h) >= 220:
         # 2x2 overlapping grid (25% overlap) for dense street garbage piles
         tw = int(round(w * 0.625))
         th = int(round(h * 0.625))
@@ -356,7 +374,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for labels & overlays")
     parser.add_argument("--model", type=str, default="yoloe-11m-seg.pt", help="YOLOE checkpoint name or path")
     parser.add_argument("--imgsz", type=int, default=640)
-    parser.add_argument("--conf", type=float, default=0.18)
+    parser.add_argument("--conf", type=float, default=0.14)
     parser.add_argument("--tile", action="store_true", help="Enable 2x2 overlapping tiling for dense piles")
     parser.add_argument("--limit", type=int, default=0, help="Optional max images to process (0 = all)")
     parser.add_argument("--device", type=str, default="auto")
@@ -382,10 +400,31 @@ def main() -> None:
     model = YOLOE(str(model_path))
     if device != "cpu" and torch.cuda.is_available():
         model.to(f"cuda:{device}" if device.isdigit() else device)
-    text_pe = model.get_text_pe(PROMPT_LIST)
+
+    # Cache prompt embeddings keyed by model + prompt vocabulary so mobileclip_blt.ts is only read once
+    prompt_sig = hashlib.sha256(
+        f"{model_path.name}|{'||'.join(PROMPT_LIST)}".encode("utf-8")
+    ).hexdigest()[:12]
+    pe_cache = weights_dir / f"yoloe_pe_{prompt_sig}.pt"
+    if pe_cache.is_file():
+        text_pe = torch.load(pe_cache, map_location="cpu", weights_only=True)
+        if device != "cpu" and torch.cuda.is_available():
+            text_pe = text_pe.to(f"cuda:{device}" if device.isdigit() else device)
+    else:
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir(weights_dir)
+            text_pe = model.get_text_pe(PROMPT_LIST)
+        finally:
+            os.chdir(prev_cwd)
+        torch.save(text_pe.detach().cpu(), pe_cache)
     model.set_classes(PROMPT_LIST, text_pe)
     load_s = time.perf_counter() - t_load
-    print(f"Loaded {model_path.name} on device={device} in {load_s:.1f}s ({len(PROMPT_LIST)} prompts)", flush=True)
+    print(
+        f"Loaded {model_path.name} on device={device} in {load_s:.1f}s "
+        f"({len(PROMPT_LIST)} prompts, pe_cache={pe_cache.name})",
+        flush=True,
+    )
 
     lbl_dir = args.out_dir / "labels"
     ov_dir = args.out_dir / "overlays"

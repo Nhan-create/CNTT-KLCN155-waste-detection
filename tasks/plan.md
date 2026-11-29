@@ -57,7 +57,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 ## Task List
 
 ### Phase 1: 10-Class Field Contract & Clean Gold Benchmark
-- [ ] Task 1: Author `docs/ANNOTATION_CONTRACT_10CLS.md` and build local `YOLOE` pre-labeler (`scripts/prelabel_yoloe_10cls.py`)
+- [x] Task 1: Author `docs/ANNOTATION_CONTRACT_10CLS.md` and build local `YOLOE` pre-labeler (`scripts/prelabel_yoloe_10cls.py` + `scripts/prepare_gold_draft_pack.py`)
 - [ ] Task 2: Build and 100% human-verify `data/benchmark_gold_v16` (`Gold Val 250-300` + `Gold Test 350-400`)
 
 ### Checkpoint 1: Honest Baseline on Gold Benchmark

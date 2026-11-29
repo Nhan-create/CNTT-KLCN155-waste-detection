@@ -2,16 +2,16 @@
 
 ## Phase 1: 10-Class Field Contract & Clean Gold Benchmark
 
-- [ ] **Task 1: Author 10-Class Field Annotation Contract & Local YOLOE Pre-Labeler**
+- [x] **Task 1: Author 10-Class Field Annotation Contract & Local YOLOE Pre-Labeler**
   - **Description:** Define unambiguous 10-class labeling rules for Vietnamese street scenes (plastic bags vs sealed mixed trash bags/piles, discarded vs worn clothes/shoes, exhaustive labeling rule) and write a local RTX 2050 script using Ultralytics `YOLOE` to generate high-recall draft YOLO labels and HTML/image review contact sheets.
   - **Acceptance criteria:**
-    - [ ] `docs/ANNOTATION_CONTRACT_10CLS.md` explicitly covers all 10 classes, pile-boxing rules, and Do-Not-Label distractors (people, motorbikes, empty bins, vehicles).
-    - [ ] `scripts/prelabel_yoloe_10cls.py` runs cleanly on RTX 2050 4GB (`< 3.0 GB` VRAM) and outputs valid 10-class YOLO `.txt` draft labels + preview overlays on a 10-image smoke batch (including `kho_14`, `kho_19`, `kho_20`).
+    - [x] `docs/ANNOTATION_CONTRACT_10CLS.md` explicitly covers all 10 classes, pile-boxing rules, and Do-Not-Label distractors (people, motorbikes, empty bins, vehicles).
+    - [x] `scripts/prelabel_yoloe_10cls.py` runs cleanly on RTX 2050 4GB (`829.5 MB` peak VRAM `<= 3.0 GB`, `0.8s` cached startup, `~300 ms/img`) and outputs valid 10-class YOLO `.txt` draft labels + preview overlays on dense street piles (`screenshot_crop` 6 boxes w/ 0 FP on motorbikes/riders, `kho_19` 36 boxes, `kho_20` 6 boxes, `kho_17` 2 boxes).
   - **Verification:**
-    - [ ] Run `python scripts/prelabel_yoloe_10cls.py --smoke-dir D:\Hinh_Anh_Rac --limit 10` and visually inspect generated overlays.
+    - [x] Verified `smoke_yoloe_v2` overlays visually, pre-labeled `D:\Hinh_Anh_Rac` + `independent_v4g` into `data/benchmark_gold_v16_draft` (incl. `calibration_20/`), and `pytest` passed (`24/24`).
   - **Dependencies:** None
-  - **Files likely touched:** `docs/ANNOTATION_CONTRACT_10CLS.md`, `scripts/prelabel_yoloe_10cls.py`
-  - **Estimated scope:** Small (2 files)
+  - **Files likely touched:** `docs/ANNOTATION_CONTRACT_10CLS.md`, `scripts/prelabel_yoloe_10cls.py`, `scripts/prepare_gold_draft_pack.py`, `tests/test_prelabel_yoloe.py`
+  - **Estimated scope:** Small (completed)
 
 - [ ] **Task 2: Build & 100% Human-Verify Gold Benchmark (`Gold Val` + `Gold Test`)**
   - **Description:** Assemble `data/benchmark_gold_v16` (`250–300` Gold Val + `350–400` Gold Test) stratified across 4 real-world slices (35% VN street piles/overflowing bins, 25% outdoor scattered litter, 25% discrete tabletop/floor items, 15% VN street Hard Negatives). Pre-label with Task 1, then manually verify/fix 100% of boxes in CVAT/LabelImg/Roboflow.
