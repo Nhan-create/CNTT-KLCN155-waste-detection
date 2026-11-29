@@ -34,7 +34,7 @@ st.set_page_config(page_title="Gold Label Reviewer (10-Class V16)", layout="wide
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--gold-dir", type=Path, default=REPO / "data" / "benchmark_gold_v16")
-    parser.add_argument("--split", choices=("val", "test"), default="val")
+    parser.add_argument("--split", choices=("val", "test", "calibration_20"), default="calibration_20")
     args, _ = parser.parse_known_args(sys.argv[1:])
     return args
 
@@ -100,11 +100,20 @@ def main() -> None:
 
     with st.sidebar:
         gold_dir = Path(st.text_input("Thư mục Gold Benchmark", value=str(args.gold_dir)))
-        split = st.selectbox("Tập dữ liệu", ("val", "test"), index=0 if args.split == "val" else 1)
+        split_opts = ("calibration_20", "val", "test")
+        split = st.selectbox(
+            "Tập dữ liệu",
+            split_opts,
+            index=split_opts.index(args.split) if args.split in split_opts else 0,
+        )
         only_unverified = st.checkbox("Chỉ hiện ảnh chưa duyệt", value=True)
 
-    img_dir = gold_dir / "images" / split
-    lbl_dir = gold_dir / "labels" / split
+    if split == "calibration_20":
+        img_dir = gold_dir / "calibration_20" / "images"
+        lbl_dir = gold_dir / "calibration_20" / "labels"
+    else:
+        img_dir = gold_dir / "images" / split
+        lbl_dir = gold_dir / "labels" / split
     manifest_path = gold_dir / "gold_manifest.json"
     if not img_dir.is_dir():
         st.warning(f"Chưa tìm thấy thư mục ảnh: {img_dir}")
@@ -141,8 +150,12 @@ def main() -> None:
         rgb = ImageOps.exif_transpose(opened).convert("RGB")
 
     col_img, col_edit = st.columns([3, 2])
+    rec = manifest.get(key, {})
+    slice_tag = rec.get("slice", "n/a")
+    src_tag = rec.get("source", "n/a")
     with col_img:
         st.subheader(f"{img_path.name} ({rgb.size[0]}x{rgb.size[1]}) — {len(boxes)} khung")
+        st.caption(f"Slice: `{slice_tag}` · Nguồn: `{src_tag}` · Đã duyệt: `{rec.get('human_verified', False)}`")
         st.image(draw_numbered_boxes(rgb, boxes), use_container_width=True)
 
     with col_edit:
@@ -177,12 +190,12 @@ def main() -> None:
         b1, b2, b3 = st.columns(3)
         if b1.button("Lưu & Duyệt", type="primary", use_container_width=True):
             write_boxes(lbl_path, updated_boxes)
-            manifest[key] = {"key": key, "split": split, "file": img_path.name, "human_verified": True, "num_boxes": len(updated_boxes)}
+            manifest[key] = {**rec, "key": key, "split": split, "file": img_path.name, "human_verified": True, "num_boxes": len(updated_boxes)}
             save_manifest(manifest_path, manifest)
             st.rerun()
         if b2.button("Hard Negative (0 box)", use_container_width=True):
             write_boxes(lbl_path, [])
-            manifest[key] = {"key": key, "split": split, "file": img_path.name, "human_verified": True, "num_boxes": 0, "hard_negative": True}
+            manifest[key] = {**rec, "key": key, "split": split, "file": img_path.name, "human_verified": True, "num_boxes": 0, "hard_negative": True}
             save_manifest(manifest_path, manifest)
             st.rerun()
         if b3.button("Loại bỏ ảnh", use_container_width=True):
