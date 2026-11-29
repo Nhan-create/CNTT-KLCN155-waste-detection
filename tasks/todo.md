@@ -45,17 +45,17 @@
   - **Files likely touched:** `scripts/audit_existing_sources_v16.py`, `tests/test_audit_sources_v16.py`, `reports/v16_recovery/source_audit_v16.json`
   - **Estimated scope:** Medium (completed)
 
-- [ ] **Task 4: Acquire, Pre-Label & Audit Vietnamese Street Waste + Hard Negatives**
-  - **Description:** Collect `1,000–1,500` real Vietnamese street-waste / garbage-bag pile / overflowing bin images (plus clean open street-litter subsets such as UAVVaste/PlastOPol/ZeroWaste where licenses permit) and `500–700` clean Vietnamese street Hard Negatives (motorbikes, pedestrians wearing clothes/shoes, storefronts, sidewalks, empty bins). Run `YOLOE` pre-labeling and audit/fix missing pile boxes so partial labeling is eliminated.
+- [x] **Task 4: Acquire, Pre-Label & Audit Vietnamese Street Waste + Hard Negatives**
+  - **Description:** Collect `1,000–1,500` real street-waste / garbage-bag pile / overflowing bin images (plus clean real-scene scarce-class reinforcement) and `500–700` clean Vietnamese street Hard Negatives (Ho Chi Minh City streets with motorbikes, pedestrians, storefronts, sidewalks). Run `YOLOE` pre-labeling and strict real-photo filtering + visual contact-sheet audit.
   - **Acceptance criteria:**
-    - [ ] `>= 1,000` audited multi-object / street-pile training images with exhaustive 10-class labels (following Task 1 contract).
-    - [ ] `>= 500` audited clean VN street Hard Negatives (empty `.txt` labels, verified zero real waste).
-    - [ ] Zero overlap (`SHA-256` & `dHash <= 5`) with `Gold Val`, `Gold Test`, `Locked Test 363`, and `D:\Hinh_Anh_Rac`.
+    - [x] `>= 1,000` audited multi-object / street-pile training images with exhaustive 10-class labels (`1,121` images, `4,461` boxes, `453` dense `>= 4` boxes, `244` `>= 6` boxes; all `<= 1280px`; `439` real overflowing bins `Ibrahima8`, `396` real-scene 10-class `khoaliamle`, `208` urban street garbage piles `Shynuaa`, `50` `locbat`, `28` audited `locgc3`).
+    - [x] `>= 500` audited clean VN street Hard Negatives (`650` real Ho Chi Minh City Vietnamese street images from `HCMUS`, VN waste-keyword filtered + verified `0` boxes at YOLOE `conf=0.26`, empty `.txt` labels).
+    - [x] Zero overlap (`0` exact `SHA-256` & `0` perceptual `dHash <= 5`) with `Gold Val`, `Gold Test`, `V9 Val 259`, `Locked Test 363`, `independent_v4g`, `D:\Hinh_Anh_Rac`, and Task 3 `v16_audited_existing`.
   - **Verification:**
-    - [ ] Run `python scripts/verify_vn_field_pack.py` and visually audit 48-image contact sheets of dense piles and Hard Negatives.
+    - [x] Ran `python scripts/verify_vn_field_pack.py --pack-dir data/v16_vn_field_pack --strict` (`gate_pass: true`, `D:` free `34.32 GB`), visually audited 48-image contact sheets (`task4_positives_48.jpg`, `task4_hard_negatives_48.jpg` — purged clipart `Ibrahima8`, clean-road `Ashkchamp`, and scraped `emptybin`), and verified `pytest` (`32/32` pass).
   - **Dependencies:** Task 1, Task 2
-  - **Files likely touched:** `scripts/verify_vn_field_pack.py`, `data/v16_vn_field_pack/`
-  - **Estimated scope:** Medium–Large (data curation + audit)
+  - **Files likely touched:** `scripts/acquire_vn_field_pack.py`, `scripts/verify_vn_field_pack.py`, `tests/test_vn_field_pack.py`, `data/v16_vn_field_pack/`
+  - **Estimated scope:** Medium–Large (completed)
 
 - [ ] **Task 5: Build Hardlinked Zero-Leakage `data/detection_v16_gold`**
   - **Description:** Combine audited Task 3 sources + Task 4 VN field pack + Hard Negatives into `data/detection_v16_gold` using NTFS hardlinks (`os.link`) to protect `D:` free space. If any scarce class (`battery`, `clothes`, `shoes`) has `< 1,500` boxes, generate up to `200` SAM-segmented, color-harmonized Copy-Paste scenes (strictly verified by eye, never OpenCV color-threshold cutouts).

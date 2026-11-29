@@ -65,7 +65,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 
 ### Phase 2: Clean Dataset Rebuild (`data/detection_v16_gold`)
 - [x] Task 3: Purge broken synthetic sets (`v15binpack`, `v15dense`) and audit/filter existing sources (`TACO`, `keremberke_gc3`, `roboflow_battery`, `task8`) — `5,209 -> 2,186` clean images kept (`3,023` poisoned/synthetic/leaked dropped)
-- [ ] Task 4: Acquire, pre-label (`YOLOE`), and audit `1,000–1,500` Vietnamese street-waste images + `500–700` VN street Hard Negatives
+- [x] Task 4: Acquire, pre-label (`YOLOE`), and audit `1,121` real-world street-waste/overflowing-bin/10-class images (`4,461` boxes) + `650` clean Ho Chi Minh City Vietnamese street Hard Negatives (`HCMUS`), verified `0` leakage & `34.32 GB` free on `D:`
 - [ ] Task 5: Build hardlinked, zero-leakage `data/detection_v16_gold` (`scripts/build_v16_gold_dataset.py`) with optional SAM clean Copy-Paste for scarce classes
 
 ### Checkpoint 2: Data Quality & Storage Gate
