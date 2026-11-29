@@ -169,3 +169,59 @@ def test_yolo_adapter_validates_classes_and_clamps_boxes(tmp_path: Path) -> None
     )
     with pytest.raises(DetectionError):
         mismatched.detect_pil(Image.new("RGB", (100, 80)))
+
+
+def test_yolo11s_p2_variant_and_factory(tmp_path: Path) -> None:
+    from src.detection.factory import create_detector
+
+    class FakeTensor:
+        def __init__(self, arr):
+            self.arr = np.asarray(arr)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.arr
+
+    class FakeBoxes:
+        xyxy = FakeTensor([[2, 4, 48, 36]])
+        conf = FakeTensor([0.84])
+        cls = FakeTensor([9])
+
+    class FakeResult:
+        boxes = FakeBoxes()
+
+    class FakeP2:
+        def __init__(self):
+            self.names = {i: name for i, name in enumerate(DETECTION_CLASS_NAMES)}
+            self.model = self
+            self.yaml = {"scale": "s", "yaml_file": "yolo11s-p2.yaml", "nc": 10}
+            self.phase2_metadata = {
+                "backend": "yolo11s-p2",
+                "trained": True,
+                "class_names": list(DETECTION_CLASS_NAMES),
+            }
+
+        def predict(self, **kwargs):
+            return [FakeResult()]
+
+    weights = tmp_path / "yolo11s_p2.pt"
+    weights.touch()
+    det = create_detector("yolo11s-p2", weights, device="cpu", confidence_threshold=0.25)
+    assert isinstance(det, WasteDetector)
+    assert det.expected_backend == "yolo11s-p2"
+
+    det._model_factory = lambda _: FakeP2()
+    res = det.detect_pil(Image.new("RGB", (100, 80)))
+    assert det.loaded_backend == "yolo11s-p2"
+    assert len(res.detections) == 1
+    assert res.detections[0].class_id == "trash"
+
+    # Reject mismatch when expecting plain yolo11s
+    bad = WasteDetector(weights, device="cpu", expected_backend="yolo11s", model_factory=lambda _: FakeP2())
+    with pytest.raises(DetectionError):
+        bad.detect_pil(Image.new("RGB", (100, 80)))

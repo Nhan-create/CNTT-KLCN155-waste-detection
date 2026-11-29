@@ -171,10 +171,11 @@ def main() -> None:
     base_settings = DetectionWebSettings(confidence_threshold=0.05, enable_tiling=args.sahi)
 
     for backend in args.backends:
-        primary, secondary = paths_for_backend(base_settings, backend)
         if args.model_path is not None and len(args.backends) == 1:
-            primary = str(args.model_path)
-        tertiary = tertiary_path_for_backend(base_settings, backend)
+            primary, secondary, tertiary = str(args.model_path), None, None
+        else:
+            primary, secondary = paths_for_backend(base_settings, backend)
+            tertiary = tertiary_path_for_backend(base_settings, backend)
         from dataclasses import replace
 
         s = replace(

@@ -73,7 +73,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 
 ### Phase 3: Local Training on RTX 2050 4GB VRAM
 - [x] Task 6: Train primary `YOLO11s V16` from clean COCO (`yolo11s.pt`) via Progressive Resolution (`640px` 50ep `AdamW lr0=0.000714` → `800px` 18ep `lr0=0.00025`, `nbs=64`, AMP, `2.14 GB`/`1.74 GB` VRAM, `158 ms/img`, `0` zero-recall classes, **2.95×** more boxes on `D:\Hinh_Anh_Rac`, `dan_anh_130836_712.png` boxed `trash 65.4%` + `cardboard 27.3%`)
-- [ ] Task 7: Run RTX 2050 VRAM preflight and train diverse secondary detector (`RT-DETR-L` 640px `batch=2 nbs=32`, or fallback `YOLO11s-P2` / `YOLO11m`)
+- [x] Task 7: Run RTX 2050 VRAM/speed preflight (`RT-DETR-L` `21.55 min/ep > 4.5 min/ep` → clean fallback to 4-scale `YOLO11s-P2` `configs/yolo11s-p2.yaml`), train `yolo11s_p2_v16_640` (`45ep`, `batch=4`, `2.06 GB` VRAM, `121 ms/img`), and confirm paired `S2 + P2` boosts Gold Val `mAP@0.5` (`21.38% → 23.29%`) & dense-pile `>= 6`-box `mAP@0.5` (`26.38% → 28.65%`)
 - [ ] Task 8: Retrain `SSDLite512 V16` (standalone thesis baseline) and `MobileNetV3-Large V16` (11 internal classes: 10 waste + `background_not_waste`)
 
 ### Checkpoint 3: Per-Model Acceptance Gate

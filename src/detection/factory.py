@@ -25,7 +25,7 @@ def create_detector(
                    iou_threshold=iou_threshold, max_detections=max_detections)
     if backend == "ssdlite":
         return SSDLiteWasteDetector(model_path, image_size=image_size, **options)
-    if backend in ("yolov8n", "yolov8s", "yolo11n", "yolo11s", "yolo11m"):
+    if backend in ("yolov8n", "yolov8s", "yolo11n", "yolo11s", "yolo11s-p2", "yolo11m"):
         return WasteDetector(
             model_path, image_size=image_size, expected_backend=backend, **options
         )

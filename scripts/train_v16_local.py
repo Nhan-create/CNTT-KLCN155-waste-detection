@@ -105,7 +105,7 @@ def resolve_default_batch(arch: str, imgsz: int, requested: int) -> int:
         return requested
     if arch == "rtdetr-l":
         return 2
-    if arch == "yolo11m":
+    if arch in ("yolo11m", "yolo11s-p2"):
         return 4
     if imgsz >= 800:
         return 4
@@ -122,11 +122,12 @@ def build_model_loader(arch: str, weights_path: Path | None):
         return RTDETR(str(src)), "rtdetr-l"
     if arch == "yolo11s-p2":
         if weights_path is not None:
-            return YOLO(str(weights_path)), "yolo11s"
-        # Build P2 high-res head architecture and load COCO yolo11s backbone weights
+            return YOLO(str(weights_path)), "yolo11s-p2"
+        # Build P2 high-res stride-4 head architecture and load COCO yolo11s backbone+neck weights
         coco_pt = REPO / "yolo11s.pt"
-        model = YOLO("yolo11s-p2.yaml").load(str(coco_pt if coco_pt.is_file() else "yolo11s.pt"))
-        return model, "yolo11s"
+        p2_yaml = REPO / "configs" / "yolo11s-p2.yaml"
+        model = YOLO(str(p2_yaml)).load(str(coco_pt if coco_pt.is_file() else "yolo11s.pt"))
+        return model, "yolo11s-p2"
     default_pt = REPO / f"{arch}.pt"
     src = weights_path or (default_pt if default_pt.is_file() else (weights_dir / f"{arch}.pt"))
     return YOLO(str(src)), arch
@@ -180,6 +181,7 @@ def main() -> None:
     model, canonical_backend = build_model_loader(args.arch, args.weights)
 
     t0 = time.perf_counter()
+    oom_error: str | None = None
     try:
         model.train(
             data=str(args.data_yaml),
@@ -215,6 +217,12 @@ def main() -> None:
             save=not args.preflight_only,
             val=True,
         )
+    except RuntimeError as exc:
+        if args.preflight_only and "out of memory" in str(exc).lower():
+            oom_error = str(exc)
+            print(f"PREFLIGHT OOM CAUGHT: {oom_error}", flush=True)
+        else:
+            raise
     finally:
         if cache_arg == "disk" and not args.keep_cache:
             n_rm = cleanup_disk_cache(args.data_yaml)
@@ -235,7 +243,9 @@ def main() -> None:
             "epoch_minutes": round(elapsed_s / 60.0, 2),
             "peak_vram_allocated_mb": peak_vram_mb,
             "peak_vram_reserved_mb": peak_reserved_mb,
-            "safe_for_rtx2050": peak_reserved_mb <= 3750.0,
+            "oom": oom_error is not None,
+            "oom_error": oom_error,
+            "safe_for_rtx2050": (oom_error is None) and (peak_reserved_mb <= 3650.0) and ((elapsed_s / 60.0) <= 4.5),
         }
         (run_dir / "preflight.json").write_text(json.dumps(preflight, indent=2), encoding="utf-8")
         print("=== RTX 2050 PREFLIGHT RESULT ===", flush=True)

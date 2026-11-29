@@ -18,7 +18,7 @@ from src.detection.fusion import (
 from src.detection.schema import DETECTION_CLASS_NAMES as CLASS_NAMES
 from src.detection.types import BoundingBox, Detection, DetectionResult
 
-SUPPORTED_YOLO_BACKENDS = ("yolov8n", "yolov8s", "yolo11n", "yolo11s", "yolo11m")
+SUPPORTED_YOLO_BACKENDS = ("yolov8n", "yolov8s", "yolo11n", "yolo11s", "yolo11s-p2", "yolo11m")
 
 
 class DetectionError(RuntimeError):
@@ -68,6 +68,8 @@ def _detect_yolo_variant(config: Mapping[str, Any]) -> str | None:
     scale = str(config.get("scale", "")).lower()
     if filename in SUPPORTED_YOLO_BACKENDS:
         return filename
+    if filename == "yolo11-p2" and scale == "s":
+        return "yolo11s-p2"
     if filename in ("yolov8", "yolo11") and scale in ("n", "s", "m"):
         return f"{filename}{scale}"
     if not filename:
