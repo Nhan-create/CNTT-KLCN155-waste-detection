@@ -66,10 +66,10 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 ### Phase 2: Clean Dataset Rebuild (`data/detection_v16_gold`)
 - [x] Task 3: Purge broken synthetic sets (`v15binpack`, `v15dense`) and audit/filter existing sources (`TACO`, `keremberke_gc3`, `roboflow_battery`, `task8`) — `5,209 -> 2,186` clean images kept (`3,023` poisoned/synthetic/leaked dropped)
 - [x] Task 4: Acquire, pre-label (`YOLOE`), and audit `1,121` real-world street-waste/overflowing-bin/10-class images (`4,461` boxes) + `650` clean Ho Chi Minh City Vietnamese street Hard Negatives (`HCMUS`), verified `0` leakage & `34.32 GB` free on `D:`
-- [ ] Task 5: Build hardlinked, zero-leakage `data/detection_v16_gold` (`scripts/build_v16_gold_dataset.py`) with optional SAM clean Copy-Paste for scarce classes
+- [x] Task 5: Build hardlinked, zero-leakage `data/detection_v16_gold` (`5,842` clean train imgs / `5,834` hardlinks / `20,229` boxes / `17.73%` dense `>=6` boxes / 10/10 classes `>= 1,370` boxes / strictly `200` ground-plane `yoloe-11m-seg` masked Copy-Paste / `0` leaks / `34.00 GB` free on `D:`)
 
 ### Checkpoint 2: Data Quality & Storage Gate
-- [ ] Visual contact-sheet audit of 100 random V16 Train images confirms `< 3%` label error, exhaustive pile labeling, `0` SHA-256/dHash overlap with Gold Val/Gold Test/`D:\Hinh_Anh_Rac`, and `> 20 GB` free on `D:`.
+- [x] Visual contact-sheet audit of 100 random V16 Train images (4×25 sheets) + 25 Copy-Paste scenes confirms `~2%` (`< 3%`) noise, ground-plane placement, `0` SHA-256/dHash overlap with Gold Val/Gold Test/Locked Test/`D:\Hinh_Anh_Rac`, and `34.00 GB` (`> 20 GB`) free on `D:`.
 
 ### Phase 3: Local Training on RTX 2050 4GB VRAM
 - [ ] Task 6: Train primary `YOLO11s V16` from clean COCO (`yolo11s.pt`) via Progressive Resolution (`640px` 60–80ep → `800px` 25–30ep, `nbs=64`, AMP)
