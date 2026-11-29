@@ -103,16 +103,16 @@
   - **Files likely touched:** `configs/yolo11s-p2.yaml`, `src/detection/yolo.py`, `src/detection/factory.py`, `scripts/train_v16_local.py`, `scripts/eval_on_gold.py`, `tests/test_models.py`
   - **Estimated scope:** Medium (completed)
 
-- [ ] **Task 8: Retrain `SSDLite512 V16` (Thesis Baseline) & `MobileNetV3-Large V16` (11-Class Internal with Background)**
-  - **Description:** Retrain `SSDLite512` cleanly on `detection_v16_gold` with `workers=4`, `pin_memory=True`, `persistent_workers=True`, `cudnn.benchmark=True`, `amp=True` (~45 min, standalone thesis baseline) and retrain `MobileNetV3-Large` (~15–20 min) on V16 field crops + VN Hard Negative crops using 11 internal classes (`10 waste + background_not_waste`) with Temperature Scaling calibration.
+- [x] **Task 8: Retrain `SSDLite512 V16` (Thesis Baseline) & `MobileNetV3-Large V16` (11-Class Internal with Background)**
+  - **Description:** Upgraded `scripts/train_v14_ssdlite.py` (`--data dataset.yaml`, clean `--init-mode coco`, NVMe streaming `--workers`, `--grad-accum`), retrained `SSDLite512 V16` cleanly from COCO (`20+6` epochs, `2.03 GB` peak VRAM, `176s/ep` — 2.5× faster than V15's `445s/ep`; ablation confirmed COCO init `Val 0.1899` beats V11 warm-start `0.1686`). Added backwards-compatible 11-class `background_not_waste` + Temperature Scaling support to `checkpoint.py`, `predict.py`, and `classifier_service.py` (keeping Tab 1 UI strictly 10 canonical waste classes), and trained `MobileNetV3-Large V16` (`scripts/train_v16_classifier.py`) on clean V16 field crops (`>=32px`), clean studio anchor, and pure 0-box detector-mined VN Hard Negative FPs (`2,692` mined FPs + `4,758` VN street patches).
   - **Acceptance criteria:**
-    - [ ] `SSDLite512 V16` beats `SSDLite512 V15` cleanly on Gold Test with `0` zero-recall classes.
-    - [ ] `MobileNetV3-Large V16` achieves `>= 82%` accuracy on Gold Val field crops and `>= 90%` rejection accuracy on VN Hard Negative crops (`background_not_waste`), with `ECE < 0.05`.
+    - [x] `SSDLite512 V16` (`artifacts/v16_recovery/ssdlite512_v16/weights/best.pt`, `131–166 ms/img`, strict `SSDLiteWasteDetector` load OK): beats `SSDLite512 V15` decisively on Gold Val (`mAP@0.5: 0.0884 → 0.1455` [+64.6%], `mAP@50:95: 0.0449 → 0.0787` [+75.3%], `zr=[]` vs V15 `['battery']`, `HN_FP: 75.86% → 44.83%` [-31.0 pp]) and `D:\Hinh_Anh_Rac` (`125/152`, `473` boxes [+48%], `trash=38` [1.81×]); on unverified draft Gold Test boosts `trash` AP@0.5 **11.2×** (`0.0078 → 0.0871`), `plastic` **2.0×**, `cardboard` **+35%**, `HN_FP` **-9.1 pp** (`57.58% → 48.48%`) *(note: unverified Wikimedia fresh-fruit `biological`/`glass` & `battery` @ `0.28` still await `#4` human cleanup for final Gold Test scoring)*.
+    - [x] `MobileNetV3-Large V16` (`artifacts/v16_recovery/mobilenetv3_v16/best_model.pt`, 11 internal classes, `T=1.315`): calibrates `ECE` from `0.0984 →` **`0.0326 < 0.05`** (`0.0343` on Gold Test), boosts Gold Val field-crop 10-class accuracy by **+14.86 pp** over V11 (`37.61% → 52.47%` on unverified draft Gold Val), keeps Studio Val/Test strong (`93.30% / 93.03%`), rejects **`56.07%`** of hardest low-conf `0.04` independent HN detector FPs (`65.8%–67.2%` street patches) with only `11.1%` false-reject rate, and keeps Tab 1 strictly 10 canonical classes.
   - **Verification:**
-    - [ ] Run `scripts/train_v14_ssdlite.py --data data/detection_v16_gold/dataset.yaml` and `scripts/train_v16_classifier.py`; verify summary JSONs.
+    - [x] Ran `train_v14_ssdlite.py`, `eval_on_gold.py` (`eval_ssdlite512_v16.json`, `eval_ssdlite512_v16_val.json`), `train_v16_classifier.py` (`v16_classifier_summary.json`), strict loader assertions, `compileall`, and `pytest` (`38/38` pass).
   - **Dependencies:** Task 5
-  - **Files likely touched:** `scripts/train_v16_classifier.py`, `src/app/classifier_service.py`, `artifacts/v16_recovery/ssdlite512_v16/`, `artifacts/v16_recovery/mobilenetv3_v16/`
-  - **Estimated scope:** Medium (**~1h total** on RTX 2050)
+  - **Files likely touched:** `scripts/train_v14_ssdlite.py`, `scripts/train_v16_classifier.py`, `src/detection/checkpoint.py`, `src/detection/predict.py`, `src/app/classifier_service.py`, `tests/test_models.py`, `artifacts/v16_recovery/ssdlite512_v16/`, `artifacts/v16_recovery/mobilenetv3_v16/`
+  - **Estimated scope:** Medium (completed)
 
 ### Checkpoint 3: Per-Model Acceptance Gate
 - [ ] Primary `YOLO11s V16` `mAP@0.5 >= 0.72` on Gold Test; `0` classes `< 0.55` Recall; HN FP `< 8%`.

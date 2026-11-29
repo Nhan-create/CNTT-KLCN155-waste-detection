@@ -74,7 +74,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 ### Phase 3: Local Training on RTX 2050 4GB VRAM
 - [x] Task 6: Train primary `YOLO11s V16` from clean COCO (`yolo11s.pt`) via Progressive Resolution (`640px` 50ep `AdamW lr0=0.000714` → `800px` 18ep `lr0=0.00025`, `nbs=64`, AMP, `2.14 GB`/`1.74 GB` VRAM, `158 ms/img`, `0` zero-recall classes, **2.95×** more boxes on `D:\Hinh_Anh_Rac`, `dan_anh_130836_712.png` boxed `trash 65.4%` + `cardboard 27.3%`)
 - [x] Task 7: Run RTX 2050 VRAM/speed preflight (`RT-DETR-L` `21.55 min/ep > 4.5 min/ep` → clean fallback to 4-scale `YOLO11s-P2` `configs/yolo11s-p2.yaml`), train `yolo11s_p2_v16_640` (`45ep`, `batch=4`, `2.06 GB` VRAM, `121 ms/img`), and confirm paired `S2 + P2` boosts Gold Val `mAP@0.5` (`21.38% → 23.29%`) & dense-pile `>= 6`-box `mAP@0.5` (`26.38% → 28.65%`)
-- [ ] Task 8: Retrain `SSDLite512 V16` (standalone thesis baseline) and `MobileNetV3-Large V16` (11 internal classes: 10 waste + `background_not_waste`)
+- [x] Task 8: Retrain `SSDLite512 V16` (clean COCO init, standalone thesis baseline: `2.03 GB` VRAM, `176s/ep` 2.5× faster than V15, Gold Val `mAP@0.5: 0.0884 → 0.1455` [+64.6%], `zr=[]`, `HN_FP: 75.86% → 44.83%`, `D:\Hinh_Anh_Rac` `125/152`, `473` boxes [+48%], `trash` 11.2× on Gold Test) and `MobileNetV3-Large V16` (11 internal classes `10 waste + background_not_waste` + Temperature Scaling `T=1.315`, Gold Val `ECE 0.0984 → 0.0326 < 0.05`, Gold Val Waste `+14.86 pp` over V11 `37.61% → 52.47%`, Studio `93.30%/93.03%`, pure 0-box HN FP rejection `56.1%` / patches `65.8%–67.2%`; Tab 1 UI strictly 10 classes)
 
 ### Checkpoint 3: Per-Model Acceptance Gate
 - [ ] Primary detector reaches `mAP@0.5 >= 0.72` on Gold Test, `0` classes with Recall `< 0.55`, Hard Negative FP `< 8%`, zero OOM crashes.

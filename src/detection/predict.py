@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from threading import Lock
 from dataclasses import asdict, dataclass
@@ -15,6 +16,7 @@ from torch import nn
 from torchvision import transforms
 
 from src.detection.checkpoint import (
+    BACKGROUND_CLASS_NAME,
     build_model_from_checkpoint,
     load_checkpoint,
 )
@@ -36,6 +38,7 @@ class Prediction:
     top1: ScoredClass
     topk: tuple[ScoredClass, ...]
     low_confidence: bool
+    background_probability: float = 0.0
 
 
 def _resolve_device(requested: str) -> torch.device:
@@ -65,6 +68,9 @@ class WastePredictor:
         self.device = _resolve_device(device)
         self.confidence_threshold = confidence_threshold
         self._class_names: tuple[str, ...] = ()
+        self._waste_class_names: tuple[str, ...] = ()
+        self._background_index: int | None = None
+        self._temperature: float = 1.0
         self._load_lock = Lock()
         self._model: nn.Module | None = None
         self._transform: transforms.Compose | None = None
@@ -73,12 +79,28 @@ class WastePredictor:
     def is_loaded(self) -> bool:
         return self._model is not None
 
+    @property
+    def temperature(self) -> float:
+        return self._temperature
+
+    @property
+    def has_background_class(self) -> bool:
+        return self._background_index is not None
+
     def _ensure_loaded(self) -> None:
         with self._load_lock:
             if self._model is not None:
                 return
             checkpoint = load_checkpoint(self.checkpoint_path, torch.device("cpu"))
             metadata = checkpoint.metadata
+            raw_temp = metadata.training_config.get("temperature", 1.0)
+            temp_val = (
+                float(raw_temp)
+                if isinstance(raw_temp, (int, float)) and not isinstance(raw_temp, bool)
+                else 1.0
+            )
+            if not math.isfinite(temp_val) or temp_val <= 0.0:
+                raise PredictionError(f"Invalid checkpoint temperature: {raw_temp}")
             self._transform = transforms.Compose(
                 [
                     transforms.Resize((metadata.input_size, metadata.input_size), antialias=True),
@@ -90,6 +112,17 @@ class WastePredictor:
                 ]
             )
             self._class_names = metadata.class_names
+            self._background_index = (
+                metadata.class_names.index(BACKGROUND_CLASS_NAME)
+                if BACKGROUND_CLASS_NAME in metadata.class_names
+                else None
+            )
+            self._waste_class_names = (
+                metadata.class_names[: self._background_index]
+                if self._background_index is not None
+                else metadata.class_names
+            )
+            self._temperature = temp_val
             self._model = build_model_from_checkpoint(checkpoint, self.device)
 
     def predict_pil(self, image: Image.Image, *, top_k: int = 3) -> Prediction:
@@ -99,17 +132,24 @@ class WastePredictor:
         assert self._model is not None
         assert self._transform is not None
 
-        class_names = self._class_names
-        if top_k > len(class_names):
-            raise ValueError(f"top_k cannot exceed {len(class_names)}")
+        waste_class_names = self._waste_class_names
+        if top_k > len(waste_class_names):
+            raise ValueError(f"top_k cannot exceed {len(waste_class_names)}")
         tensor = self._transform(ImageOps.exif_transpose(image).convert("RGB")).unsqueeze(0).to(self.device)
         with torch.inference_mode():
-            probabilities = torch.softmax(self._model(tensor), dim=1)[0]
-        values, indices = probabilities.topk(top_k)
+            logits = self._model(tensor) / self._temperature
+            probabilities = torch.softmax(logits, dim=1)[0]
+        if self._background_index is not None:
+            bg_prob = float(probabilities[self._background_index].item())
+            waste_probs = probabilities[: self._background_index]
+        else:
+            bg_prob = 0.0
+            waste_probs = probabilities
+        values, indices = waste_probs.topk(top_k)
         ranked = tuple(
             ScoredClass(
                 index=int(index),
-                class_id=class_names[int(index)],
+                class_id=waste_class_names[int(index)],
                 probability=float(value),
             )
             for value, index in zip(values.cpu(), indices.cpu(), strict=True)
@@ -118,6 +158,7 @@ class WastePredictor:
             top1=ranked[0],
             topk=ranked,
             low_confidence=ranked[0].probability < self.confidence_threshold,
+            background_probability=bg_prob,
         )
 
     def predict_path(self, image_path: Path | str, *, top_k: int = 3) -> Prediction:

@@ -75,9 +75,24 @@ def collect_split_records(img_dir: Path, lbl_dir: Path, source: str) -> list[dic
                 "labels": str(lbl.resolve()),
                 "source": source,
                 "object_count": len(objs),
+                "parsed_labels": objs,
             }
         )
     return records
+
+
+def resolve_yolo_yaml(yaml_path: Path) -> tuple[Path, Path, Path, Path, str]:
+    import yaml
+
+    cfg = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    root = Path(cfg.get("path", yaml_path.parent))
+    if not root.is_absolute():
+        root = (yaml_path.parent / root).resolve()
+    train_img = root / cfg["train"]
+    val_img = root / cfg["val"]
+    train_lbl = root / "labels" / train_img.name
+    val_lbl = root / "labels" / val_img.name
+    return train_img, train_lbl, val_img, val_lbl, root.name
 
 
 def collect_records_from_train_txt(train_txt: Path, source: str) -> list[dict]:
@@ -93,11 +108,14 @@ def collect_records_from_train_txt(train_txt: Path, source: str) -> list[dict]:
         if not lbl.is_file():
             lbl.parent.mkdir(parents=True, exist_ok=True)
             lbl.write_text("", encoding="utf-8")
+        objs = read_yolo_labels(lbl)
         records.append(
             {
                 "image": str(img.resolve()),
                 "labels": str(lbl.resolve()),
                 "source": source,
+                "object_count": len(objs),
+                "parsed_labels": objs,
             }
         )
     return records
@@ -119,14 +137,16 @@ def build_ram_cache(
             w, h = im.size
             buf = io.BytesIO()
             im.save(buf, format="JPEG", quality=90)
-        labels = read_yolo_labels(Path(rec["labels"]))
+        labels = rec.get("parsed_labels")
+        if labels is None:
+            labels = read_yolo_labels(Path(rec["labels"]))
         cache[key] = (buf.getvalue(), w, h, labels)
     return cache
 
 
 def compute_class_weights(
     records: list[dict],
-    ram_cache: dict[str, tuple[bytes, int, int, list[tuple]]],
+    ram_cache: dict[str, tuple[bytes, int, int, list[tuple]]] | None,
     *,
     num_classes: int = 10,
     power: float = 0.25,
@@ -135,7 +155,10 @@ def compute_class_weights(
 ) -> torch.Tensor:
     counts = np.zeros(num_classes, dtype=np.float64)
     for rec in records:
-        _, _, _, labels = ram_cache[rec["image"]]
+        if ram_cache is not None:
+            _, _, _, labels = ram_cache[rec["image"]]
+        else:
+            labels = rec.get("parsed_labels") or read_yolo_labels(Path(rec["labels"]))
         for cls_id, *_ in labels:
             if 0 <= cls_id < num_classes:
                 counts[cls_id] += 1.0
@@ -161,12 +184,12 @@ def _box_iou_np(box: np.ndarray, boxes: np.ndarray) -> np.ndarray:
 
 
 class SSDLiteV14TrainDataset(Dataset):
-    """RAM-backed dataset with 2x2 Mosaic, SSD Random IoU Crop, ZoomOut, and Flip."""
+    """RAM- or disk-backed dataset with 2x2 Mosaic, SSD Random IoU Crop, ZoomOut, and Flip."""
 
     def __init__(
         self,
         records: list[dict],
-        ram_cache: dict[str, tuple[bytes, int, int, list[tuple]]],
+        ram_cache: dict[str, tuple[bytes, int, int, list[tuple]]] | None,
         *,
         image_size: int = 512,
         mosaic_prob: float = 0.35,
@@ -176,21 +199,41 @@ class SSDLiteV14TrainDataset(Dataset):
         self.records = records
         self.ram_cache = ram_cache
         self.image_size = int(image_size)
+        self.max_side = max(544, self.image_size + 32)
         self.mosaic_prob = float(mosaic_prob)
         self.crop_prob = float(crop_prob)
         self.zoom_out_prob = float(zoom_out_prob)
-        self.positive_indices = [
-            i for i, r in enumerate(records) if len(ram_cache[r["image"]][3]) > 0
-        ]
+        if ram_cache is not None:
+            self.positive_indices = [
+                i for i, r in enumerate(records) if len(ram_cache[r["image"]][3]) > 0
+            ]
+        else:
+            self.positive_indices = [
+                i for i, r in enumerate(records) if len(r.get("parsed_labels", ())) > 0
+            ]
 
     def __len__(self) -> int:
         return len(self.records)
 
+    def _has_objects(self, index: int) -> bool:
+        rec = self.records[index]
+        if self.ram_cache is not None:
+            return len(self.ram_cache[rec["image"]][3]) > 0
+        return len(rec.get("parsed_labels", ())) > 0
+
     def _load_item(self, index: int) -> tuple[Image.Image, list[list[float]], list[int]]:
         record = self.records[index]
-        raw_bytes, width, height, raw_labels = self.ram_cache[record["image"]]
-        with Image.open(io.BytesIO(raw_bytes)) as opened:
-            image = opened.convert("RGB")
+        if self.ram_cache is not None:
+            raw_bytes, width, height, raw_labels = self.ram_cache[record["image"]]
+            with Image.open(io.BytesIO(raw_bytes)) as opened:
+                image = opened.convert("RGB")
+        else:
+            with Image.open(record["image"]) as opened:
+                image = ImageOps.exif_transpose(opened).convert("RGB")
+                if max(image.size) > self.max_side:
+                    image.thumbnail((self.max_side, self.max_side), Image.Resampling.BILINEAR)
+            width, height = image.size
+            raw_labels = record.get("parsed_labels", ())
         boxes: list[list[float]] = []
         labels: list[int] = []
         for class_id, x, y, bw, bh in raw_labels:
@@ -332,7 +375,7 @@ class SSDLiteV14TrainDataset(Dataset):
 
     def __getitem__(self, index: int):
         record = self.records[index]
-        has_objects = len(self.ram_cache[record["image"]][3]) > 0
+        has_objects = self._has_objects(index)
 
         # Keep pure empty hard-negative frames clean so OHEM suppresses real backgrounds
         if has_objects and self.mosaic_prob > 0.0 and random.random() < self.mosaic_prob:
@@ -554,6 +597,7 @@ def train_one_epoch(
     *,
     freeze_bn: bool,
     ema_decay: float,
+    grad_accum: int = 1,
     max_batches: int | None = None,
 ) -> dict[str, float]:
     model.train()
@@ -561,31 +605,36 @@ def train_one_epoch(
     totals: collections.Counter[str] = collections.Counter()
     image_count = 0
     use_amp = device.type == "cuda"
+    accum = max(1, int(grad_accum))
+    optimizer.zero_grad(set_to_none=True)
+    total_batches = min(len(loader), max_batches) if max_batches is not None else len(loader)
     for batch_idx, (images, targets, _) in enumerate(loader, 1):
         if max_batches is not None and batch_idx > max_batches:
             break
         images = [_gpu_photometric_aug(img.to(device, non_blocking=True)) for img in images]
         targets = [{k: v.to(device, non_blocking=True) for k, v in t.items()} for t in targets]
-        optimizer.zero_grad(set_to_none=True)
         with torch.amp.autocast(device_type=device.type, enabled=use_amp):
             losses = model(images, targets)
             loss = sum(losses.values())
         if not torch.isfinite(loss):
             print(f"  Warning: non-finite loss at batch {batch_idx}, skipping", flush=True)
+            optimizer.zero_grad(set_to_none=True)
             continue
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)
-        scaler.step(optimizer)
-        scaler.update()
-        update_ema(ema_model, model, decay=ema_decay)
+        scaler.scale(loss / accum).backward()
+        if batch_idx % accum == 0 or batch_idx == total_batches:
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)
+            scaler.step(optimizer)
+            scaler.update()
+            optimizer.zero_grad(set_to_none=True)
+            update_ema(ema_model, model, decay=ema_decay)
         bs = len(images)
         image_count += bs
         for k, v in losses.items():
             totals[k] += float(v.detach()) * bs
-        if batch_idx % 90 == 0 or batch_idx == len(loader):
+        if batch_idx % 90 == 0 or batch_idx == total_batches:
             print(
-                f"    batch {batch_idx}/{len(loader)} ({image_count} imgs) "
+                f"    batch {batch_idx}/{total_batches} ({image_count} imgs) "
                 f"cls={totals['classification']/max(1,image_count):.3f} "
                 f"reg={totals['bbox_regression']/max(1,image_count):.3f}",
                 flush=True,
@@ -626,18 +675,26 @@ def eval_hard_negatives(detector: SSDLiteWasteDetector, hn_imgs: list[Path]) -> 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=None, help="Optional YOLO dataset.yaml (overrides --train-txt & val split)")
     parser.add_argument("--image-size", type=int, default=512)
     parser.add_argument("--stage1-epochs", type=int, default=14)
     parser.add_argument("--stage2-epochs", type=int, default=6)
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--grad-accum", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--lr-stage1", type=float, default=3.2e-4)
     parser.add_argument("--lr-stage2", type=float, default=9.0e-5)
+    parser.add_argument("--backbone-mult-stage1", type=float, default=0.38)
     parser.add_argument("--matcher-iou", type=float, default=0.42)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--init-mode", choices=("checkpoint", "coco"), default="checkpoint")
     parser.add_argument("--init-checkpoint", type=Path, default=V11_INIT_PATH)
     parser.add_argument("--train-txt", type=Path, default=V14_TRAIN_TXT)
+    parser.add_argument("--test-img-dir", type=Path, default=None)
+    parser.add_argument("--test-lbl-dir", type=Path, default=None)
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
     parser.add_argument("--version", type=str, default="v15")
+    parser.add_argument("--max-batches", type=int, default=None, help="Cap batches per epoch (for speed/VRAM preflight)")
     parser.add_argument("--smoke-test", action="store_true", help="Run 3 batches + 1 val check to verify pipeline")
     args = parser.parse_args()
 
@@ -655,9 +712,22 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "weights").mkdir(parents=True, exist_ok=True)
 
-    train_records = collect_records_from_train_txt(args.train_txt, args.train_txt.parent.name)
-    val_records = collect_split_records(V9_VAL_IMG_DIR, V9_VAL_LBL_DIR, "v9_val")
-    test_records = collect_split_records(LOCKED_TEST_IMG_DIR, LOCKED_TEST_LBL_DIR, "locked_test")
+    if args.data is not None:
+        train_img_dir, train_lbl_dir, val_img_dir, val_lbl_dir, dataset_name = resolve_yolo_yaml(args.data)
+        train_records = collect_split_records(train_img_dir, train_lbl_dir, f"{dataset_name}_train")
+        val_records = collect_split_records(val_img_dir, val_lbl_dir, f"{dataset_name}_val")
+        gold_test_img = REPO / "data" / "benchmark_gold_v16" / "images" / "test"
+        gold_test_lbl = REPO / "data" / "benchmark_gold_v16" / "labels" / "test"
+        t_img = args.test_img_dir or (gold_test_img if gold_test_img.is_dir() else LOCKED_TEST_IMG_DIR)
+        t_lbl = args.test_lbl_dir or (gold_test_lbl if gold_test_img.is_dir() and args.test_img_dir is None else LOCKED_TEST_LBL_DIR)
+        test_records = collect_split_records(t_img, t_lbl, t_img.parents[1].name + "_test")
+    else:
+        dataset_name = args.train_txt.parent.name
+        train_records = collect_records_from_train_txt(args.train_txt, dataset_name)
+        val_records = collect_split_records(V9_VAL_IMG_DIR, V9_VAL_LBL_DIR, "v9_val")
+        t_img = args.test_img_dir or LOCKED_TEST_IMG_DIR
+        t_lbl = args.test_lbl_dir or LOCKED_TEST_LBL_DIR
+        test_records = collect_split_records(t_img, t_lbl, "locked_test")
     if args.smoke_test:
         train_records = train_records[:96]
         val_records = val_records[:16]
@@ -665,18 +735,23 @@ def main() -> None:
         args.stage2_epochs = 1
 
     print(
-        f"Training SSDLite{args.image_size} V14 (CIoU + Focal-OHEM + 2x2 Mosaic + SSD Crop) on {device}\n"
+        f"Training SSDLite{args.image_size} {args.version.upper()} (CIoU + Focal-OHEM + 2x2 Mosaic + SSD Crop) on {device}\n"
+        f"  dataset={dataset_name} init={args.init_mode} workers={args.workers} bs={args.batch_size}x{args.grad_accum}\n"
         f"  train={len(train_records)}, val={len(val_records)}, test={len(test_records)} | "
         f"stage1={args.stage1_epochs}ep (lr={args.lr_stage1}), stage2={args.stage2_epochs}ep (lr={args.lr_stage2})",
         flush=True,
     )
 
     c_t0 = time.perf_counter()
-    ram_cache = build_ram_cache(train_records, max_side=max(544, args.image_size + 32))
+    if args.workers == 0:
+        ram_cache = build_ram_cache(train_records, max_side=max(544, args.image_size + 32))
+        cache_msg = f"RAM cache built for {len(ram_cache)} unique images in {time.perf_counter()-c_t0:.1f}s"
+    else:
+        ram_cache = None
+        cache_msg = f"NVMe streaming mode enabled (workers={args.workers}, persistent_workers=True)"
     cls_weights = compute_class_weights(train_records, ram_cache)
     print(
-        f"RAM cache built for {len(ram_cache)} unique images in {time.perf_counter()-c_t0:.1f}s\n"
-        f"  class_weights={np.round(cls_weights.numpy()[1:], 3).tolist()}",
+        f"{cache_msg}\n  class_weights={np.round(cls_weights.numpy()[1:], 3).tolist()}",
         flush=True,
     )
 
@@ -685,25 +760,29 @@ def main() -> None:
         batch_size=8,
         shuffle=False,
         num_workers=0,
-        collate_fn=collate_detection_batch,
-    )
-    test_loader = DataLoader(
-        SSDLiteEvalDataset(test_records),
-        batch_size=8,
-        shuffle=False,
-        num_workers=0,
+        pin_memory=device.type == "cuda",
         collate_fn=collate_detection_batch,
     )
 
-    init_ckpt = torch.load(args.init_checkpoint, map_location="cpu", weights_only=True)
     anchor_scales = list(DEFAULT_V14_SCALES)
-    model = build_ssdlite(
-        pretrained=False,
-        image_size=args.image_size,
-        anchor_scales=anchor_scales,
-        matcher_iou_threshold=args.matcher_iou,
-    )
-    model.load_state_dict(init_ckpt["model_state_dict"], strict=True)
+    if args.init_mode == "coco":
+        model = build_ssdlite(
+            pretrained=True,
+            image_size=args.image_size,
+            anchor_scales=anchor_scales,
+            matcher_iou_threshold=args.matcher_iou,
+        )
+        init_source = "COCO_V1"
+    else:
+        init_ckpt = torch.load(args.init_checkpoint, map_location="cpu", weights_only=True)
+        model = build_ssdlite(
+            pretrained=False,
+            image_size=args.image_size,
+            anchor_scales=anchor_scales,
+            matcher_iou_threshold=args.matcher_iou,
+        )
+        model.load_state_dict(init_ckpt["model_state_dict"], strict=True)
+        init_source = str(args.init_checkpoint)
     configure_v14_loss(
         model,
         image_size=args.image_size,
@@ -731,8 +810,8 @@ def main() -> None:
         "image_size": int(args.image_size),
         "anchor_scales": anchor_scales,
         "matcher_iou_threshold": float(args.matcher_iou),
-        "dataset_version": args.train_txt.parent.name,
-        "initial_checkpoint": str(args.init_checkpoint),
+        "dataset_version": dataset_name,
+        "initial_checkpoint": init_source,
         "loss": "smooth_l1_0.65+ciou_1.50+focal0.75_ohem4_minneg24_ls0.03",
         "version": args.version,
     }
@@ -772,7 +851,7 @@ def main() -> None:
             "stage": 1,
             "epochs": args.stage1_epochs,
             "lr": args.lr_stage1,
-            "backbone_mult": 0.38,
+            "backbone_mult": args.backbone_mult_stage1,
             "mosaic_prob": 0.35,
             "crop_prob": 0.35,
             "zoom_out_prob": 0.15,
@@ -804,6 +883,10 @@ def main() -> None:
                 flush=True,
             )
 
+        dl_kwargs: dict = {}
+        if args.workers > 0:
+            dl_kwargs["persistent_workers"] = True
+            dl_kwargs["prefetch_factor"] = 2
         train_loader = DataLoader(
             SSDLiteV14TrainDataset(
                 train_records,
@@ -816,9 +899,10 @@ def main() -> None:
             batch_size=args.batch_size,
             shuffle=True,
             drop_last=True,
-            num_workers=0,
+            num_workers=args.workers,
             collate_fn=collate_detection_batch,
             pin_memory=device.type == "cuda",
+            **dl_kwargs,
         )
 
         backbone_params = [p for n, p in model.named_parameters() if n.startswith("backbone.")]
@@ -846,6 +930,8 @@ def main() -> None:
         for local_ep in range(1, n_ep + 1):
             global_epoch += 1
             ep_t0 = time.perf_counter()
+            if device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(device)
             train_losses = train_one_epoch(
                 model,
                 ema_model,
@@ -855,9 +941,15 @@ def main() -> None:
                 device,
                 freeze_bn=st["freeze_bn"],
                 ema_decay=st["ema_decay"],
-                max_batches=3 if args.smoke_test else None,
+                grad_accum=args.grad_accum,
+                max_batches=3 if args.smoke_test else args.max_batches,
             )
             scheduler.step()
+            peak_vram_gb = (
+                round(torch.cuda.max_memory_allocated(device) / (1024**3), 3)
+                if device.type == "cuda"
+                else 0.0
+            )
 
             best_ep_sc = -1e9
             best_ep = None
@@ -899,6 +991,7 @@ def main() -> None:
                     "stage": st["stage"],
                     "src": tag_src,
                     "sec": round(elapsed, 1),
+                    "peak_vram_gb": peak_vram_gb,
                     "train": train_losses,
                     "validation": val_rep,
                     "score": round(sc, 4),
@@ -907,7 +1000,7 @@ def main() -> None:
             )
             _atomic_json(out_dir / "history.json", history)
             print(
-                f"S{st['stage']} Ep {global_epoch:02d} ({elapsed:.1f}s) [{tag_src}] "
+                f"S{st['stage']} Ep {global_epoch:02d} ({elapsed:.1f}s, {peak_vram_gb:.2f}GB) [{tag_src}] "
                 f"cls={train_losses.get('classification', 0):.3f} reg={train_losses.get('bbox_regression', 0):.3f} | "
                 f"Val mAP50={val_rep['map50']:.4f} mAP50_95={val_rep['map50_95']:.4f} "
                 f"P={val_rep['precision']:.4f} R={val_rep['recall']:.4f} zr={zr}{tag}",
@@ -923,18 +1016,30 @@ def main() -> None:
         flush=True,
     )
 
-    if args.smoke_test:
-        print("SMOKE TEST PASSED!", flush=True)
+    if args.smoke_test or args.max_batches is not None:
+        print("PREFLIGHT / SMOKE TEST PASSED!", flush=True)
         return
 
     best_ckpt = torch.load(best_path, map_location="cpu", weights_only=True)
     model.load_state_dict(best_ckpt["model_state_dict"], strict=True)
+    test_loader = DataLoader(
+        SSDLiteEvalDataset(test_records),
+        batch_size=8,
+        shuffle=False,
+        num_workers=0,
+        pin_memory=device.type == "cuda",
+        collate_fn=collate_detection_batch,
+    )
     test_rep = evaluate_detector(model, test_loader, device, confidence_threshold=0.35)
 
-    hn_imgs = sorted(
-        p
-        for p in HARD_NEG_DIR.rglob("*")
-        if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") and "hardneg" in p.name.lower()
+    hn_imgs = (
+        sorted(
+            p
+            for p in HARD_NEG_DIR.rglob("*")
+            if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") and "hardneg" in p.name.lower()
+        )
+        if HARD_NEG_DIR.is_dir()
+        else []
     )
     hn_035 = eval_hard_negatives(det_035, hn_imgs)
     det_028 = SSDLiteWasteDetector(best_path, device="auto", confidence_threshold=0.28, iou_threshold=0.55)
@@ -942,19 +1047,23 @@ def main() -> None:
 
     summary = {
         "checkpoint": str(best_path),
+        "version": args.version,
+        "dataset": dataset_name,
+        "init_mode": args.init_mode,
         "elapsed_min": round((time.perf_counter() - t0) / 60.0, 2),
         "image_size": int(args.image_size),
         "anchor_scales": anchor_scales,
         "best_epoch": best_epoch,
         "best_source": best_src,
-        "v14_val_259": best_val,
-        "v14_val_zero_recall_classes": count_zero_recall_classes(best_val),
-        "v14_locked_test_363": test_rep,
-        "hard_negatives_40_at_035": hn_035,
-        "hard_negatives_40_at_028": hn_028,
+        "val_metrics": best_val,
+        "val_zero_recall_classes": count_zero_recall_classes(best_val),
+        "test_metrics": test_rep,
+        "test_zero_recall_classes": count_zero_recall_classes(test_rep),
+        "hard_negatives_at_035": hn_035,
+        "hard_negatives_at_028": hn_028,
     }
-    _atomic_json(out_dir / "v14_ssdlite_summary.json", summary)
-    print("=== SSDLITE512 V14 SUMMARY ===", flush=True)
+    _atomic_json(out_dir / f"{args.version}_ssdlite_summary.json", summary)
+    print(f"=== SSDLITE{args.image_size} {args.version.upper()} SUMMARY ===", flush=True)
     print(
         json.dumps(
             {
@@ -963,15 +1072,16 @@ def main() -> None:
                 "image_size": summary["image_size"],
                 "best_epoch": summary["best_epoch"],
                 "best_source": summary["best_source"],
-                "v14_val_259_headline": {
+                "val_headline": {
                     k: round(best_val[k], 4) for k in ("map50", "map50_95", "precision", "recall")
                 },
-                "v14_val_zero_recall_classes": summary["v14_val_zero_recall_classes"],
-                "v14_locked_test_headline": {
+                "val_zero_recall_classes": summary["val_zero_recall_classes"],
+                "test_headline": {
                     k: round(test_rep[k], 4) for k in ("map50", "map50_95", "precision", "recall")
                 },
-                "hard_negatives_40_at_035": hn_035,
-                "hard_negatives_40_at_028": hn_028,
+                "test_zero_recall_classes": summary["test_zero_recall_classes"],
+                "hard_negatives_at_035": hn_035,
+                "hard_negatives_at_028": hn_028,
             },
             ensure_ascii=False,
             indent=2,

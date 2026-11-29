@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from src.data.schema import CLASS_NAMES
+from src.detection.checkpoint import BACKGROUND_CLASS_NAME
 
 VI_LABELS = {
     "battery": "Pin / Ắc quy (Rác nguy hại)",
@@ -73,10 +74,11 @@ class ClassificationOutput:
     bin_name: str
     bin_guide: str
     processing_ms: float
+    background_probability: float = 0.0
 
 
 class MobileNetClassifier:
-    """Single-object 10-class MobileNetV3-Large classifier with ONNX Runtime acceleration."""
+    """Single-object 10-class MobileNetV3-Large classifier (supports optional internal background class)."""
 
     def __init__(
         self,
@@ -91,6 +93,8 @@ class MobileNetClassifier:
         self.checkpoint_path = p
         self.checkpoint_epoch: int | None = None
         self.class_names: list[str] = list(CLASS_NAMES)
+        self.waste_class_names: list[str] = list(CLASS_NAMES)
+        self.background_index: int | None = None
         self.temperature: float = 1.0
         self._onnx_session = None
         self._onnx_input_name = ""
@@ -120,6 +124,16 @@ class MobileNetClassifier:
         checkpoint = load_checkpoint(p, torch.device("cpu"))
         metadata = checkpoint.metadata
         self.class_names = list(metadata.class_names)
+        self.background_index = (
+            self.class_names.index(BACKGROUND_CLASS_NAME)
+            if BACKGROUND_CLASS_NAME in self.class_names
+            else None
+        )
+        self.waste_class_names = (
+            self.class_names[: self.background_index]
+            if self.background_index is not None
+            else list(self.class_names)
+        )
         self.checkpoint_epoch = metadata.epoch
         raw_temp = metadata.training_config.get("temperature", 1.0)
         temp_val = float(raw_temp) if isinstance(raw_temp, (int, float)) and not isinstance(raw_temp, bool) else 1.0
@@ -134,6 +148,10 @@ class MobileNetClassifier:
             v2.ToDtype(torch.float32, scale=True),
             v2.Normalize(**metadata.normalization),
         ])
+
+    @property
+    def has_background_class(self) -> bool:
+        return self.background_index is not None
 
     def _predict_probabilities(self, rgb: Image.Image) -> np.ndarray:
         if self._onnx_session is not None:
@@ -152,15 +170,25 @@ class MobileNetClassifier:
             out = self.model(tensor) / self.temperature
             return torch.softmax(out, dim=1)[0].cpu().numpy()
 
+    def predict_raw_probabilities(self, image: Image.Image) -> np.ndarray:
+        """Return calibrated probability vector over all internal classes (10 or 11)."""
+        return self._predict_probabilities(image.convert("RGB"))
+
     def classify_pil(self, image: Image.Image) -> ClassificationOutput:
         started = time.perf_counter()
         probs = self._predict_probabilities(image.convert("RGB"))
-        top_indices = np.argsort(probs)[::-1][: min(5, len(self.class_names))]
+        if self.background_index is not None:
+            bg_prob = float(probs[self.background_index])
+            waste_probs = probs[: self.background_index]
+        else:
+            bg_prob = 0.0
+            waste_probs = probs
+        top_indices = np.argsort(waste_probs)[::-1][: min(5, len(self.waste_class_names))]
         top_probs = [
             (
-                self.class_names[int(idx)],
-                VI_LABELS.get(self.class_names[int(idx)], self.class_names[int(idx)]),
-                float(probs[int(idx)]),
+                self.waste_class_names[int(idx)],
+                VI_LABELS.get(self.waste_class_names[int(idx)], self.waste_class_names[int(idx)]),
+                float(waste_probs[int(idx)]),
             )
             for idx in top_indices
         ]
@@ -177,4 +205,5 @@ class MobileNetClassifier:
             bin_name=bin_name,
             bin_guide=bin_guide,
             processing_ms=elapsed_ms,
+            background_probability=bg_prob,
         )

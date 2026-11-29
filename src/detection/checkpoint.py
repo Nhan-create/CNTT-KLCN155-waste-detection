@@ -13,6 +13,8 @@ from src.data.schema import CLASS_NAMES
 from src.detection.mobilenetv3 import MODEL_ID, build_model
 
 FORMAT_VERSION = 1
+BACKGROUND_CLASS_NAME = "background_not_waste"
+CLASS_NAMES_WITH_BACKGROUND: tuple[str, ...] = (*CLASS_NAMES, BACKGROUND_CLASS_NAME)
 
 
 class CheckpointCompatibilityError(RuntimeError):
@@ -84,9 +86,10 @@ def _validate_metadata(
         raise CheckpointCompatibilityError(
             "num_classes does not match checkpoint class_names length"
         )
-    if metadata.class_names != CLASS_NAMES:
+    if metadata.class_names not in (CLASS_NAMES, CLASS_NAMES_WITH_BACKGROUND):
         raise CheckpointCompatibilityError(
-            f"Checkpoint class order must be canonical: {CLASS_NAMES}"
+            f"Checkpoint class order must be canonical: {CLASS_NAMES} "
+            f"(or with trailing {BACKGROUND_CLASS_NAME!r})"
         )
     if len(set(metadata.class_names)) != metadata.num_classes:
         raise CheckpointCompatibilityError("Checkpoint class_names contain duplicates")

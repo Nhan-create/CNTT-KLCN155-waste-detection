@@ -225,3 +225,68 @@ def test_yolo11s_p2_variant_and_factory(tmp_path: Path) -> None:
     bad = WasteDetector(weights, device="cpu", expected_backend="yolo11s", model_factory=lambda _: FakeP2())
     with pytest.raises(DetectionError):
         bad.detect_pil(Image.new("RGB", (100, 80)))
+
+
+def test_mobilenetv3_11class_background_and_temperature(tmp_path: Path) -> None:
+    from src.app.classifier_service import MobileNetClassifier
+    from src.detection.checkpoint import (
+        BACKGROUND_CLASS_NAME,
+        CLASS_NAMES_WITH_BACKGROUND,
+        CheckpointCompatibilityError,
+    )
+
+    model = build_model(MODEL_ID, num_classes=11, pretrained=False)
+    ckpt_path = tmp_path / "mobilenet_11cls.pt"
+    meta = CheckpointMetadata(
+        format_version=1,
+        model_name=MODEL_ID,
+        num_classes=11,
+        class_names=CLASS_NAMES_WITH_BACKGROUND,
+        input_size=224,
+        normalization={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+        epoch=5,
+        metrics={"val_accuracy": 0.88},
+        dataset_fingerprint="v16_test",
+        training_config={"temperature": 1.45},
+    )
+    save_checkpoint(ckpt_path, meta, model.state_dict())
+
+    # WastePredictor exposes background_probability + temperature, while ranking strictly 10 canonical waste classes
+    predictor = WastePredictor(ckpt_path, device="cpu", confidence_threshold=0.5)
+    pred = predictor.predict_pil(Image.new("RGB", (64, 64), (100, 120, 140)), top_k=5)
+    assert predictor.has_background_class is True
+    assert predictor.temperature == pytest.approx(1.45)
+    assert pred.top1.class_id in DETECTION_CLASS_NAMES
+    assert BACKGROUND_CLASS_NAME not in {item.class_id for item in pred.topk}
+    assert 0.0 <= pred.background_probability <= 1.0
+    with pytest.raises(ValueError):
+        predictor.predict_pil(Image.new("RGB", (64, 64)), top_k=11)
+
+    # MobileNetClassifier keeps Tab 1 strictly 10-class while exposing raw 11-class probabilities
+    clf = MobileNetClassifier(ckpt_path, device="cpu", prefer_onnx=False)
+    assert clf.has_background_class is True
+    assert clf.temperature == pytest.approx(1.45)
+    img = Image.new("RGB", (64, 64), (100, 120, 140))
+    raw_probs = clf.predict_raw_probabilities(img)
+    assert raw_probs.shape == (11,)
+    assert float(raw_probs.sum()) == pytest.approx(1.0, abs=1e-5)
+    out = clf.classify_pil(img)
+    assert out.class_id in DETECTION_CLASS_NAMES
+    assert BACKGROUND_CLASS_NAME not in {cid for cid, _, _ in out.top_probabilities}
+    assert out.background_probability == pytest.approx(float(raw_probs[10]), abs=1e-6)
+
+    # Reject arbitrary 11th class name
+    bad_meta = CheckpointMetadata(
+        format_version=1,
+        model_name=MODEL_ID,
+        num_classes=11,
+        class_names=(*DETECTION_CLASS_NAMES, "unknown_extra_class"),
+        input_size=224,
+        normalization={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+        epoch=5,
+        metrics={},
+        dataset_fingerprint="",
+        training_config={},
+    )
+    with pytest.raises(CheckpointCompatibilityError):
+        save_checkpoint(tmp_path / "bad_11cls.pt", bad_meta, model.state_dict())
