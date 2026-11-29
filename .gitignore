@@ -52,6 +52,7 @@ env/
 !/artifacts/**/
 *.pt
 *.pth
+mobileclip_*.ts
 !/artifacts/official_run/best_model.pt
 !/artifacts/detection_v2/E1_yolov8n_10cls/weights/best.pt
 !/artifacts/detection_v2/E2_ssdlite320_10cls/weights/best.pt

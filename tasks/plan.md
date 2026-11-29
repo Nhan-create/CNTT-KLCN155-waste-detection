@@ -1,35 +1,96 @@
-# Implementation Plan: V11 Model-by-Model Upgrade (CNTT-KLCN155)
+# Implementation Plan: V16 10-Class Local Recovery (RTX 2050 4GB — CNTT-KLCN155)
 
 ## Overview
-Upgrade all 5 model components of `CNTT-KLCN155-waste-detection` (Shared V11 Data + Cluster-Box Post-Processing, MobileNetV3-Large, SSDLite320 Small-Anchor, YOLOv8n, YOLOv8s, and WBF/Two-Stage) to fix real-world indoor glossy-floor misclassifications (`plastic` vs `glass` vs `metal`), cluster boxes swallowing multiple objects, zero-recall classes in `yolov8s_v9_1_balanced`, and overly conservative suppression near trash bins — while keeping Locked Test (`363` images) and original Production checkpoints (`E4`, `official_run`) 100% intact.
+Rebuild the 10-class waste detection pipeline (`battery`, `biological`, `cardboard`, `clothes`, `glass`, `metal`, `paper`, `plastic`, `shoes`, `trash`) so that it detects accurately in real-world Vietnamese conditions — including both discrete recyclable items and dense street garbage piles (`dan_anh_130836_712.png`, `kho_14`, `kho_17`, `kho_19`, `kho_20`) — while keeping **100% local training on the user's machine** (`AMD Ryzen 5 6600H`, `15.3 GB RAM`, `NVIDIA GeForce RTX 2050 4GB VRAM`, `35.3 GB free on D:`).
+
+## Root Causes Addressed
+1. **Poisoned labels across Train/Val/Locked Test:** `task8` unverified auto-labels (`human_verified_count = 0`) occupy 43.2% of V15 Train, 51.4% of V9 Val 259, and 66.9% of Locked Test 363, introducing severe mislabeling and partial labeling (penalizing real waste piles as background).
+2. **Severe domain shift & broken synthetic data:** V15 Train median is 2.0 boxes/image (mostly single items or sparse TACO litter), with zero realistic Vietnamese street garbage-bag piles; `v15binpack` and `v15dense` synthetic pastes create unnatural cutout artifacts.
+3. **Semantic collapse on `trash` (0% Recall) & ambiguous bags:** No consistent annotation rule for sealed plastic trash bags vs mixed waste piles.
+4. **Over-conservative WBF V15 & post-processing:** Consensus WBF (`weights=(0.62, 0.95, 1.00)`, `powers=(1.5, 1.0, 1.0)`, `single_factor=0.78`) drops single-model SSDLite predictions below `0.70` and YOLO predictions below `0.36`, ensembles two correlated YOLO11s models, and `suppress_cluster_boxes` deletes valid pile boxes.
+5. **Under-converged training on 4GB VRAM:** Chained fine-tuning (V9→V15) for 8–16 epochs on noisy labels stalled `val/cls_loss` at `2.42–2.45`.
 
 ## Architecture Decisions
-- Keep original Production checkpoints (`official_run/best_model.pt`, `detection_v4_expanded/*`) untouched with SHA-256 verification.
-- Never apply manual per-class logit bias hacks; fix root causes via balanced data (`V11`), architecture training, score calibration, and general geometric post-processing (`suppress_coincident_cross_class` + `suppress_cluster_boxes`).
-- Keep `D:\Hinh_Anh_Rac` (including user's 5 phone photos `179*`) 100% excluded from training as an unseen visual QA benchmark.
-- Run each model upgrade as an independent, verifiable slice with Git commit checkpoints between phases.
+- **Strict 10-class external contract preserved:** Keep exact `DETECTION_CLASS_NAMES` order (`0..9`) for thesis compatibility (`CNTT-KLCN155`), backed by a strict field annotation contract (`plastic` for clearly visible plastic bags/bottles/packaging; `trash` for sealed opaque mixed trash bags, unseparable mixed waste piles, foam/masks/butts).
+- **Separate clean Gold Benchmark from legacy Locked Test:** Build human-verified **Gold Val (`250–300` imgs)** and **Gold Test (`350–400` imgs)** for all model selection and calibration. Keep legacy `Locked Test 363` read-only strictly for historical thesis comparison tables.
+- **Local Pre-Labeling with installed `YOLOE` (Ultralytics 8.4.171):** Use `YOLOE` text-prompted open-vocabulary detection locally on RTX 2050 to generate high-recall draft annotations, followed by 100% human verification/correction on Gold benchmarks and audited contact-sheet cleanup on Train.
+- **RTX 2050 4GB VRAM-safe & 3–4× faster training strategy:**
+  - Always train **from clean COCO pretrained weights** (stop chained V9→V15 warm-starts).
+  - **Eliminate CPU/IO bottleneck (measured `12.3 ms/img` × 4 Mosaic = `320s/epoch` wasted under `workers=0`):** Set `workers=4` (Ryzen 5 6600H 12T), `cache="disk"` on Kingston NVMe SSD (auto-cleaned post-run), `deterministic=False` (re-enables cuDNN autotuner `+15–20%`), `amp=True`, `channels_last=True`, and pre-resize any new `>1280px` photos once at dataset build time.
+  - **Stop Streamlit / GPU apps before training** and keep laptop plugged in (Performance power mode) so RTX 2050 runs at full TDP and full 4GB VRAM.
+  - Use **Gradient Accumulation (`nbs=64`)** with Tensor-Core-friendly batch multiples (`batch=8/12` at `640px`, `batch=4/8` at `800px`).
+  - Use **Progressive Resolution** for primary detector (`YOLO11s`: Stage 1 `640px` `45–55ep` → Stage 2 `800px` `15–20ep`, total **~2.5–3h** instead of 7–8h).
+  - Use **genuinely diverse secondary architecture** for 2-model WBF: preflight **`RT-DETR-L`** (`640px`, `batch=2`, `nbs=32`) vs **`YOLO11s-P2`** (stride-4 small/dense head, fast on 4GB VRAM) on RTX 2050; require `VRAM <= 3.6 GB` AND `<= 4.5 min/epoch` (total **~2.5–3.5h**).
+  - **Decouple `SSDLite512`** from main WBF (retrain cleanly on V16 with `workers=4`, `pin_memory=True`, `cudnn.benchmark=True`, ~45 min, solely as the lightweight thesis baseline).
+  - **11-class internal Two-Stage classifier (`MobileNetV3-Large V16`):** Add internal class #10 (`background_not_waste`) trained on Vietnamese street hard-negative crops (~15–20 min on RTX 2050) so Two-Stage rejects false positives while exposing only the 10 canonical waste classes to the UI.
+- **Disk hygiene (`35.3 GB` free on `D:`):** Use NTFS hardlinks (`os.link`) for all reused images; keep only `best.pt` / `last.pt` weights; do not duplicate raw image trees.
+
+## Dependency Graph
+```text
+Task 1 (10-Class Contract + YOLOE Pre-labeler)
+   │
+   ├──> Task 2 (Gold Val 300 + Gold Test 400 — 100% Human Verified)
+   │       │
+   │       └──> [Checkpoint 1: Honest V15 Baseline on Gold Test]
+   │
+   ├──> Task 3 (Purge Poisoned Sources & Audit TACO / GC3 / Task8)
+   │       │
+   └──> Task 4 (Collect & Verify 1,000-1,500 VN Street Waste + 500-700 HN)
+           │
+           └──> Task 5 (Build Hardlinked data/detection_v16_gold)
+                   │
+                   └──> [Checkpoint 2: Data Audit Gate (<3% label error, 0% leak)]
+                           │
+                           ├──> Task 6 (Train Primary YOLO11s V16: 640px -> 800px)
+                           ├──> Task 7 (Preflight & Train Diverse #2: RT-DETR-L / YOLO11s-P2)
+                           └──> Task 8 (Train SSDLite512 V16 Baseline + 11-cls MobileNetV3 V16)
+                                   │
+                                   └──> [Checkpoint 3: Per-Model Acceptance Gate]
+                                           │
+                                           └──> Task 9 (Fix WBF, Adaptive SAHI+NMM, Cluster Guard, Two-Stage FP Reject)
+                                                   │
+                                                   └──> Task 10 (Wire UI, ONNX/Speed Benchmark, Full Gold & Stress Eval)
+                                                           │
+                                                           └──> [Checkpoint 4: Final Delivery Gate]
+```
 
 ## Task List
 
-### Phase 1: Shared Foundation (Post-Processing & V11 Dataset)
-- [x] Task 0: Add `suppress_cluster_boxes` in `src/detection/fusion.py`, wire into `yolo.py`, `ssdlite.py` & `fuse_detections`, shorten `MODEL_NAMES` in `streamlit_app.py`, add unit tests.
-- [x] Task 1: Build `scripts/build_v11_dataset.py` -> `data/detection_v11_balanced` (audit & clean `public_trash_bin` hard negatives, add indoor top-down + scarce-class real samples with zero leakage against Val/Locked Test/`D:\Hinh_Anh_Rac`).
+### Phase 1: 10-Class Field Contract & Clean Gold Benchmark
+- [ ] Task 1: Author `docs/ANNOTATION_CONTRACT_10CLS.md` and build local `YOLOE` pre-labeler (`scripts/prelabel_yoloe_10cls.py`)
+- [ ] Task 2: Build and 100% human-verify `data/benchmark_gold_v16` (`Gold Val 250-300` + `Gold Test 350-400`)
 
-### Checkpoint: Phase 1
-- [x] `compileall` and `pytest -v` pass 100%.
-- [x] Cluster box on `1793936071257` eliminated; zero dataset leakage verified.
+### Checkpoint 1: Honest Baseline on Gold Benchmark
+- [ ] Run V15 models (`SSDLite512`, `YOLO11s`, `WBF`) on `Gold Test` and record true baseline metrics before retraining.
 
-### Phase 2: Per-Model Retraining
-- [x] Task 2: Fine-tune `MobileNetV3-Large V11` on V11 field crops + `processed_v2` studio data with EMA + Temperature Scaling (`Studio Test 94.47%`, `FieldVal 69.33%` vs `65.87%`, `ECE 0.0498` vs `0.0964`, `T*=1.38`).
-- [x] Task 3: Retrain `SSDLite320 Small-Anchor V11` (Ep 6 EMA: Val `mAP@0.5:0.95 16.75%` vs `16.25%`, Locked Test `16.76%` vs `16.38%`, 40 HN `0.525` vs `0.600 FP/img`).
-- [x] Task 4: Retrain `YOLOv8n V11-sharp` (`degrees=0`, Val `mAP@0.5 = 36.31%`, `Recall = 40.67%`, Locked Test `mAP@0.5 = 20.80%` / `mAP@0.5:0.95 = 14.50%`, `10/10` classes active on BOTH Val & Test, recovered `images (17)` & `1793934358083`).
-- [x] Task 5: Retrain `YOLOv8s V11` cleanly from `S2_yolov8s_v9` (`yolov8s_v11_s2`: Val `mAP@0.5 = 33.29%` vs `24.47%`, `mAP@0.5:0.95 = 21.68%` vs `15.17%`, Locked Test `15.65%` with `10/10` active classes, 40 HN `0.225 FP/img`).
+### Phase 2: Clean Dataset Rebuild (`data/detection_v16_gold`)
+- [ ] Task 3: Purge broken synthetic sets (`v15binpack`, `v15dense`) and audit/filter existing sources (`TACO`, `keremberke_gc3`, `roboflow_battery`, `task8`)
+- [ ] Task 4: Acquire, pre-label (`YOLOE`), and audit `1,000–1,500` Vietnamese street-waste images + `500–700` VN street Hard Negatives
+- [ ] Task 5: Build hardlinked, zero-leakage `data/detection_v16_gold` (`scripts/build_v16_gold_dataset.py`) with optional SAM clean Copy-Paste for scarce classes
 
-### Checkpoint: Phase 2
-- [x] All 4 trained V11 models pass strict consumer validation and improve cleanly over their unbiased bases.
+### Checkpoint 2: Data Quality & Storage Gate
+- [ ] Visual contact-sheet audit of 100 random V16 Train images confirms `< 3%` label error, exhaustive pile labeling, `0` SHA-256/dHash overlap with Gold Val/Gold Test/`D:\Hinh_Anh_Rac`, and `> 20 GB` free on `D:`.
 
-### Phase 3: Fusion Calibration & Final Acceptance
-- [x] Task 6: Add Val-calibrated score scaling before WBF (`weights=(0.40, 0.60)`, `score_powers=(2.2, 1.0)`), default `Two-Stage` to `blend` mode (`0.55:0.45`) with high-confidence detector guard, wire V11 defaults with safe fallback, run full 18-image visual QA + Locked Test + 40 Hard Negatives + `pytest` (`18/18` pass).
+### Phase 3: Local Training on RTX 2050 4GB VRAM
+- [ ] Task 6: Train primary `YOLO11s V16` from clean COCO (`yolo11s.pt`) via Progressive Resolution (`640px` 60–80ep → `800px` 25–30ep, `nbs=64`, AMP)
+- [ ] Task 7: Run RTX 2050 VRAM preflight and train diverse secondary detector (`RT-DETR-L` 640px `batch=2 nbs=32`, or fallback `YOLO11s-P2` / `YOLO11m`)
+- [ ] Task 8: Retrain `SSDLite512 V16` (standalone thesis baseline) and `MobileNetV3-Large V16` (11 internal classes: 10 waste + `background_not_waste`)
 
-### Checkpoint: Complete
-- [x] All V11 models upgraded, verified, and wired; protected Production SHA-256 (`3/3`) & Locked Test (`363/363`) 100% intact; clean commits on `feat/v10-upgrade`.
+### Checkpoint 3: Per-Model Acceptance Gate
+- [ ] Primary detector reaches `mAP@0.5 >= 0.72` on Gold Test, `0` classes with Recall `< 0.55`, Hard Negative FP `< 8%`, zero OOM crashes.
+
+### Phase 4: Inference Pipeline Fix, Calibration & Final Acceptance
+- [ ] Task 9: Upgrade `fusion.py` (2-model diverse WBF + calibrated per-class thresholds + `trash` exempt from cluster suppression), `tiling.py` (Adaptive SAHI + NMM), and `two_stage.py` (`background_not_waste` FP rejection)
+- [ ] Task 10: Wire V16 defaults in `detection_settings.py` & `streamlit_app.py`, benchmark latency (optional ONNX FP16), run `pytest`, Gold Test, Stress Test (`dan_anh_130836_712.png`, `kho_14/17/19/20`), and legacy Locked Test 363 comparison table
+
+### Checkpoint 4: Final Delivery Gate
+- [ ] Gold Test `mAP@0.5 >= 0.75`, `mAP@0.5:0.95 >= 0.55`, every class Recall `>= 0.60`, VN Hard Negative FP `< 5%`, street-pile stress tests cover `>= 80%` waste area with `0` FP on motorbikes/people, latency `< 450 ms` (Full), `pytest` 100% pass.
+
+## Risks and Mitigations
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| RTX 2050 4GB VRAM OOM during `RT-DETR-L` or `800px` training | High | Mandatory 1-epoch VRAM preflight script before every long run; keep `multi_scale=False`, `amp=True`, `workers=2`, `cache=False`, and `nbs=64` gradient accumulation; pre-defined fallback to `YOLO11s-P2`. |
+| Incomplete human labeling of dense street piles (Partial Labeling) | High | Enforce Exhaustive Labeling Rule in Task 1 contract (unseparable pile background MUST be boxed as `trash`); verify 100% of Gold Val/Test and 100-image Train audit sample before training. |
+| Running out of disk space (`35.3 GB` free on `D:`) | Medium | Hardlink all reused datasets (`os.link`), avoid `.cache` image copies in Ultralytics (`cache=False`), prune intermediate non-best checkpoints. |
+| Class confusion between `plastic` bags vs `trash` bags | Medium | Lock single unambiguous visual rule in `ANNOTATION_CONTRACT_10CLS.md` and apply identically across Gold Val, Gold Test, and Train. |
+| Regression in existing thesis scripts/tests (`pytest`) | Low | Keep all 10 canonical class names/indices untouched; preserve original `E4` / `official_run` / `Locked Test 363` files read-only; run `pytest` after every code task. |
