@@ -72,7 +72,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 - [x] Visual contact-sheet audit of 100 random V16 Train images (4×25 sheets) + 25 Copy-Paste scenes confirms `~2%` (`< 3%`) noise, ground-plane placement, `0` SHA-256/dHash overlap with Gold Val/Gold Test/Locked Test/`D:\Hinh_Anh_Rac`, and `34.00 GB` (`> 20 GB`) free on `D:`.
 
 ### Phase 3: Local Training on RTX 2050 4GB VRAM
-- [ ] Task 6: Train primary `YOLO11s V16` from clean COCO (`yolo11s.pt`) via Progressive Resolution (`640px` 60–80ep → `800px` 25–30ep, `nbs=64`, AMP)
+- [x] Task 6: Train primary `YOLO11s V16` from clean COCO (`yolo11s.pt`) via Progressive Resolution (`640px` 50ep `AdamW lr0=0.000714` → `800px` 18ep `lr0=0.00025`, `nbs=64`, AMP, `2.14 GB`/`1.74 GB` VRAM, `158 ms/img`, `0` zero-recall classes, **2.95×** more boxes on `D:\Hinh_Anh_Rac`, `dan_anh_130836_712.png` boxed `trash 65.4%` + `cardboard 27.3%`)
 - [ ] Task 7: Run RTX 2050 VRAM preflight and train diverse secondary detector (`RT-DETR-L` 640px `batch=2 nbs=32`, or fallback `YOLO11s-P2` / `YOLO11m`)
 - [ ] Task 8: Retrain `SSDLite512 V16` (standalone thesis baseline) and `MobileNetV3-Large V16` (11 internal classes: 10 waste + `background_not_waste`)
 

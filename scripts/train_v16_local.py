@@ -144,8 +144,9 @@ def main() -> None:
     parser.add_argument("--nbs", type=int, default=64, help="Nominal batch size for gradient accumulation")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--cache", choices=("disk", "ram", "false"), default="disk")
-    parser.add_argument("--optimizer", choices=("SGD", "AdamW"), default="SGD")
+    parser.add_argument("--optimizer", choices=("SGD", "AdamW", "auto"), default="AdamW")
     parser.add_argument("--lr0", type=float, default=0.0)
+    parser.add_argument("--momentum", type=float, default=0.0, help="0 = auto (0.9 for AdamW, 0.937 for SGD)")
     parser.add_argument("--close-mosaic", type=int, default=10)
     parser.add_argument("--patience", type=int, default=15)
     parser.add_argument("--preflight-only", action="store_true", help="Run 1-epoch VRAM + throughput benchmark and exit")
@@ -154,8 +155,9 @@ def main() -> None:
 
     configure_fast_cuda()
     batch = resolve_default_batch(args.arch, args.imgsz, args.batch)
-    lr0 = args.lr0 if args.lr0 > 0 else (0.0002 if args.arch == "rtdetr-l" else (0.01 if args.optimizer == "SGD" else 0.0008))
     opt = "AdamW" if args.arch == "rtdetr-l" else args.optimizer
+    lr0 = args.lr0 if args.lr0 > 0 else (0.0002 if args.arch == "rtdetr-l" else (0.005 if opt == "SGD" else 0.000714))
+    momentum = args.momentum if args.momentum > 0 else (0.9 if opt in ("AdamW", "auto") else 0.937)
     run_name = args.run_name or f"{args.arch}_v16_{args.imgsz}"
     if args.preflight_only:
         run_name = f"_preflight_{run_name}"
@@ -192,6 +194,7 @@ def main() -> None:
             optimizer=opt,
             lr0=lr0,
             lrf=0.01,
+            momentum=momentum,
             cos_lr=True,
             amp=True,
             deterministic=False,
@@ -219,6 +222,7 @@ def main() -> None:
 
     elapsed_s = time.perf_counter() - t0
     peak_vram_mb = round(torch.cuda.max_memory_allocated() / (1024 * 1024), 1) if torch.cuda.is_available() else 0.0
+    peak_reserved_mb = round(torch.cuda.max_memory_reserved() / (1024 * 1024), 1) if torch.cuda.is_available() else 0.0
 
     if args.preflight_only:
         preflight = {
@@ -229,8 +233,9 @@ def main() -> None:
             "cache": args.cache,
             "epoch_seconds": round(elapsed_s, 1),
             "epoch_minutes": round(elapsed_s / 60.0, 2),
-            "peak_vram_mb": peak_vram_mb,
-            "safe_for_rtx2050": peak_vram_mb <= 3650.0,
+            "peak_vram_allocated_mb": peak_vram_mb,
+            "peak_vram_reserved_mb": peak_reserved_mb,
+            "safe_for_rtx2050": peak_reserved_mb <= 3750.0,
         }
         (run_dir / "preflight.json").write_text(json.dumps(preflight, indent=2), encoding="utf-8")
         print("=== RTX 2050 PREFLIGHT RESULT ===", flush=True)
@@ -243,6 +248,12 @@ def main() -> None:
         stamp_yolo_metadata(best_pt, canonical_backend, run_name, args.data_yaml.parent.name)
         if last_pt.is_file():
             stamp_yolo_metadata(last_pt, canonical_backend, run_name, args.data_yaml.parent.name)
+        # Prove WasteDetector strict metadata validation passes immediately
+        from src.detection.yolo import WasteDetector
+
+        vd = WasteDetector(best_pt, expected_backend=canonical_backend)
+        vd._ensure_loaded()
+        print(f"Verified WasteDetector metadata load: backend={vd.loaded_backend}, train_imgsz={vd.train_image_size}", flush=True)
 
     summary = {
         "run_name": run_name,
@@ -259,12 +270,12 @@ def main() -> None:
 
     if best_pt.is_file() and GOLD_BENCH_YAML.is_file():
         eval_m, _ = build_model_loader(args.arch, best_pt)
-        val_res = eval_m.val(data=str(GOLD_BENCH_YAML), split="val", imgsz=args.imgsz, batch=batch, workers=args.workers, verbose=False)
-        test_res = eval_m.val(data=str(GOLD_BENCH_YAML), split="test", imgsz=args.imgsz, batch=batch, workers=args.workers, verbose=False)
+        val_res = eval_m.val(data=str(GOLD_BENCH_YAML), split="val", imgsz=args.imgsz, batch=batch, workers=args.workers, save_dir=str(run_dir / "eval_gold_val"), verbose=False)
+        test_res = eval_m.val(data=str(GOLD_BENCH_YAML), split="test", imgsz=args.imgsz, batch=batch, workers=args.workers, save_dir=str(run_dir / "eval_gold_test"), verbose=False)
         summary["gold_val"] = extract_metrics(val_res)
         summary["gold_test"] = extract_metrics(test_res)
         if LEGACY_LOCKED_YAML.is_file():
-            leg_res = eval_m.val(data=str(LEGACY_LOCKED_YAML), split="test", imgsz=args.imgsz, batch=batch, workers=args.workers, verbose=False)
+            leg_res = eval_m.val(data=str(LEGACY_LOCKED_YAML), split="test", imgsz=args.imgsz, batch=batch, workers=args.workers, save_dir=str(run_dir / "eval_legacy_363"), verbose=False)
             summary["legacy_locked_test_363"] = extract_metrics(leg_res)
 
     (run_dir / "v16_eval_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -155,6 +155,7 @@ def main() -> None:
     parser.add_argument("--gold-dir", type=Path, default=REPO / "data" / "benchmark_gold_v16")
     parser.add_argument("--split", choices=("val", "test"), default="test")
     parser.add_argument("--backends", nargs="+", default=["ssdlite", "yolo11s", "wbf"])
+    parser.add_argument("--model-path", type=Path, default=None, help="Optional checkpoint override when evaluating a single backend")
     parser.add_argument("--conf", type=float, default=0.28)
     parser.add_argument("--sahi", action="store_true")
     parser.add_argument("--out", type=Path, default=REPO / "reports" / "v16_recovery" / "eval_gold.json")
@@ -171,6 +172,8 @@ def main() -> None:
 
     for backend in args.backends:
         primary, secondary = paths_for_backend(base_settings, backend)
+        if args.model_path is not None and len(args.backends) == 1:
+            primary = str(args.model_path)
         tertiary = tertiary_path_for_backend(base_settings, backend)
         from dataclasses import replace
 
