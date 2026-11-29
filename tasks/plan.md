@@ -64,7 +64,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 - [ ] Run V15 models (`SSDLite512`, `YOLO11s`, `WBF`) on `Gold Test` and record true baseline metrics before retraining.
 
 ### Phase 2: Clean Dataset Rebuild (`data/detection_v16_gold`)
-- [ ] Task 3: Purge broken synthetic sets (`v15binpack`, `v15dense`) and audit/filter existing sources (`TACO`, `keremberke_gc3`, `roboflow_battery`, `task8`)
+- [x] Task 3: Purge broken synthetic sets (`v15binpack`, `v15dense`) and audit/filter existing sources (`TACO`, `keremberke_gc3`, `roboflow_battery`, `task8`) — `5,209 -> 2,186` clean images kept (`3,023` poisoned/synthetic/leaked dropped)
 - [ ] Task 4: Acquire, pre-label (`YOLOE`), and audit `1,000–1,500` Vietnamese street-waste images + `500–700` VN street Hard Negatives
 - [ ] Task 5: Build hardlinked, zero-leakage `data/detection_v16_gold` (`scripts/build_v16_gold_dataset.py`) with optional SAM clean Copy-Paste for scarce classes
 

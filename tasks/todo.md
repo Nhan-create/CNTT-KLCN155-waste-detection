@@ -33,17 +33,17 @@
 
 ## Phase 2: Clean Dataset Rebuild (`data/detection_v16_gold`)
 
-- [ ] **Task 3: Purge Poisoned Data & Audit Reusable Sources**
+- [x] **Task 3: Purge Poisoned Data & Audit Reusable Sources**
   - **Description:** Drop `v15binpack` and `v15dense` completely; build a deterministic source-audit script to clean `TACO` (drop unreadable `< 12px` specks), filter `keremberke_gc3` and `roboflow_battery`, and quarantine/re-label noisy `task8` images (removing non-waste images like trucks, soldiers, cats, empty roads).
   - **Acceptance criteria:**
-    - [ ] `0` images from `v15binpack` or `v15dense` remain.
-    - [ ] Every kept image passes `YOLOE` cross-consistency check + contact-sheet spot audit per source folder.
-    - [ ] Quarantine log saved to `reports/v16_recovery/source_audit_v16.json`.
+    - [x] `0` images from `v15binpack` or `v15dense` remain (`388/388` purged).
+    - [x] Every kept image passes `YOLOE` cross-consistency + distractor + partial-labeling check (`5,209 -> 2,186` kept, `3,023` dropped incl. `1,480` unconfirmed `task8`, `448` noisy `GC3`, `416` distractor mismatches, `27` near-duplicate leaks, `22` dirty HNs, `15` partial labels; `244` tiny `<12px` TACO specks stripped).
+    - [x] Quarantine log saved to `reports/v16_recovery/source_audit_v16.json` + visual contact sheets verified (`kept_*`, `drop_*`).
   - **Verification:**
-    - [ ] Run `python scripts/audit_existing_sources_v16.py` and visually inspect 24-image contact sheets per kept/dropped bucket.
+    - [x] Ran `python scripts/audit_existing_sources_v16.py` (`382.6s` on RTX 2050), visually inspected `kept_task8.jpg`, `kept_keremberke_gc3.jpg`, `kept_taco.jpg`, `drop_distractor_mismatch.jpg`, and verified `pytest` (`28/28` pass).
   - **Dependencies:** Task 1, Task 2
-  - **Files likely touched:** `scripts/audit_existing_sources_v16.py`, `reports/v16_recovery/source_audit_v16.json`
-  - **Estimated scope:** Medium (1 script + audit report)
+  - **Files likely touched:** `scripts/audit_existing_sources_v16.py`, `tests/test_audit_sources_v16.py`, `reports/v16_recovery/source_audit_v16.json`
+  - **Estimated scope:** Medium (completed)
 
 - [ ] **Task 4: Acquire, Pre-Label & Audit Vietnamese Street Waste + Hard Negatives**
   - **Description:** Collect `1,000–1,500` real Vietnamese street-waste / garbage-bag pile / overflowing bin images (plus clean open street-litter subsets such as UAVVaste/PlastOPol/ZeroWaste where licenses permit) and `500–700` clean Vietnamese street Hard Negatives (motorbikes, pedestrians wearing clothes/shoes, storefronts, sidewalks, empty bins). Run `YOLOE` pre-labeling and audit/fix missing pile boxes so partial labeling is eliminated.
