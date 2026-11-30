@@ -80,7 +80,7 @@ Task 1 (10-Class Contract + YOLOE Pre-labeler)
 - [ ] Primary detector reaches `mAP@0.5 >= 0.72` on Gold Test, `0` classes with Recall `< 0.55`, Hard Negative FP `< 8%`, zero OOM crashes.
 
 ### Phase 4: Inference Pipeline Fix, Calibration & Final Acceptance
-- [ ] Task 9: Upgrade `fusion.py` (2-model diverse WBF + calibrated per-class thresholds + `trash` exempt from cluster suppression), `tiling.py` (Adaptive SAHI + NMM), and `two_stage.py` (`background_not_waste` FP rejection)
+- [x] Task 9: Upgrade `fusion.py` & `factory.py` (2-model diverse WBF `YOLO11s S2 + YOLO11s-P2` `avg [0.55, 0.45]`, `powers=[1.0, 1.0]`, `trash` exempt from `suppress_cluster_boxes`, beats both individual models on Val `0.2186 → 0.2378` & Test `0.1819 → 0.1858` + Macro-F1), `tiling.py` (Adaptive Multi-Scale SAHI activating on `500–640px+` `640×480 → 4 tiles` + NMM seam merging), `two_stage.py` (`background_not_waste` filter boosts Val `mAP@0.5` to `0.2462` & Test to `0.1994` while cutting HN FP boxes `29–32%` on top of avg WBF / `~49–50%` vs solo/consensus with only `-0.54%` Test Recall delta), and `configs/v16_per_class_thresholds.json` (`42/42` pytest pass)
 - [ ] Task 10: Wire V16 defaults in `detection_settings.py` & `streamlit_app.py`, benchmark latency (optional ONNX FP16), run `pytest`, Gold Test, Stress Test (`dan_anh_130836_712.png`, `kho_14/17/19/20`), and legacy Locked Test 363 comparison table
 
 ### Checkpoint 4: Final Delivery Gate

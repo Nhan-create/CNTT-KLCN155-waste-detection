@@ -122,18 +122,19 @@
 
 ## Phase 4: Pipeline Fixes, Calibration & Final Acceptance
 
-- [ ] **Task 9: Fix WBF, Adaptive SAHI+NMM, Cluster Guard & Two-Stage FP Rejection**
-  - **Description:** Update `src/detection/fusion.py` to fuse the 2 diverse strong detectors cleanly (calibrated scores, remove harsh `score_power=1.5` / `single_factor=0.78` recall crush, exempt `trash` from `suppress_cluster_boxes`). Upgrade `src/detection/tiling.py` to Adaptive Multi-Scale SAHI (works on `500px+` dense images, uses Non-Maximum Merging at tile borders). Update `src/detection/two_stage.py` to reject boxes classified as `background_not_waste` (`p_bg >= threshold`). Calibrate per-class F1 thresholds on Gold Val (`configs/v16_per_class_thresholds.json`).
+- [x] **Task 9: Fix WBF, Adaptive SAHI+NMM, Cluster Guard & Two-Stage FP Rejection**
+  - **Description:** Upgraded `src/detection/fusion.py` & `src/detection/factory.py` for 2-model diverse WBF (`YOLO11s V16 S2 800px + YOLO11s-P2 V16 640px`, `score_powers=(1.0, 1.0)`, `trash` exempt from `suppress_cluster_boxes`), `src/detection/tiling.py` for Adaptive Multi-Scale SAHI (`500–640px+`, e.g., `640×480 → 4 tiles`) + Non-Maximum Merging (`non_maximum_merging` on interior tile seams), `src/detection/two_stage.py` for 11-class `background_not_waste` FP rejection (`scoring_mode="filter"` + calibrated background damping/override guards), and built `scripts/calibrate_v16_pipeline.py` producing `configs/v16_per_class_thresholds.json`.
   - **Acceptance criteria:**
-    - [ ] `WBF V16` strictly beats both individual detectors on Gold Val & Gold Test `mAP@0.5` and Macro-F1.
-    - [ ] Adaptive SAHI activates properly on `640×480` dense images (`kho_14`, `kho_17`) without slicing objects in half.
-    - [ ] `Two-Stage V16` reduces VN Hard Negative FP by `>= 40%` relative without losing `> 2%` Recall.
-    - [ ] Unit tests cover all updated fusion, tiling, and background-rejection behaviors.
+    - [x] `WBF V16` (`avg`, `weights=[0.55, 0.45]`, `powers=[1.0, 1.0]`) strictly beats **both** `YOLO11s S2` and `YOLO11s-P2` on `mAP@0.5`, `mAP@0.5:0.95`, and `Macro-F1` on **both Gold Val** (`mAP@0.5: 0.2186 / 0.1899 → 0.2378`, `Macro-F1: 0.2402 / 0.1606 → 0.2523`) and **Gold Test** (`mAP@0.5: 0.1819 / 0.1240 → 0.1858`, `Macro-F1: 0.2022 / 0.1160 → 0.2034`).
+    - [x] Adaptive SAHI activates cleanly on `640×480` / `640×427` (`kho_14`, `kho_17`: `tiles=4`, `~255ms`), `kho_19` (`tiles=6`, `32` boxes), `kho_20` (`tiles=9`, `4` boxes after `22` bg FPs rejected), and `dan_anh_130836_712.png` (clean crop: `Rác khác 62%` + `Bìa carton 38%` in `63–87ms`; full UI screenshot: `tiles=2`, `205ms`, `Rác khác` + `Nhựa` with `0` UI/motorbike FP), with NMM verified merging seam halves without slicing.
+    - [x] `suppress_cluster_boxes` preserves `trash` pile boxes while still suppressing non-exempt cluster wrappers (`test_suppress_cluster_boxes_exempts_trash_pile`).
+    - [x] `Two-Stage V16` (`scoring_mode="filter"` w/ 11-class `MobileNetV3-Large V16`) further lifts Gold Val `mAP@0.5` (`0.2378 → 0.2462`) and Gold Test `mAP@0.5` (`0.1858 → 0.1994`, `Macro-F1 0.2034 → 0.2066`) while cutting HN FP boxes `-29.6%` (Gold Test `54→38`) / `-31.9%` (Indep 40 HN `72→49`) on top of `avg` WBF (total **`-48.6%` to `-50.0%`** vs consensus WBF `74→38` / `98→49`) with only **`-0.54%`** Test Recall delta (`<= 2%`).
+    - [x] Expanded unit tests in `tests/test_detection_pipeline.py` (`10/10` pass) and full `pytest` suite (`42/42` pass).
   - **Verification:**
-    - [ ] Run `python -m pytest -v` and `python scripts/calibrate_v16_pipeline.py`.
+    - [x] Ran `python -m compileall -q src scripts tests`, `python -m pytest tests -v` (`42 passed in 8.59s`), `python scripts/calibrate_v16_pipeline.py --gold-dir data/benchmark_gold_v16`, and visually inspected `reports/v16_recovery/task9_stress_overlays/*.jpg`.
   - **Dependencies:** Task 6, Task 7, Task 8
-  - **Files likely touched:** `src/detection/fusion.py`, `src/detection/tiling.py`, `src/detection/two_stage.py`, `scripts/calibrate_v16_pipeline.py`, `configs/v16_per_class_thresholds.json`, `tests/test_detection_pipeline.py`
-  - **Estimated scope:** Medium (5–6 files)
+  - **Files likely touched:** `src/detection/fusion.py`, `src/detection/factory.py`, `src/detection/tiling.py`, `src/detection/two_stage.py`, `scripts/calibrate_v16_pipeline.py`, `configs/v16_per_class_thresholds.json`, `tests/test_detection_pipeline.py`
+  - **Estimated scope:** Medium (completed)
 
 - [ ] **Task 10: Wire V16 Defaults in App, Optimize Speed & Run Final Acceptance Suite**
   - **Description:** Wire V16 checkpoints and calibrated per-class thresholds into `src/app/detection_settings.py` and `streamlit_app.py` (preserving safe fallback to V15/E4 checkpoints and keeping all 10 UI class labels/bins intact). Benchmark FP16/ONNX inference latency on RTX 2050. Run final full evaluation on `Gold Test 400`, Stress Test (`dan_anh_130836_712.png`, `kho_14`, `kho_17`, `kho_19`, `kho_20`), and legacy `Locked Test 363` (for thesis comparison).

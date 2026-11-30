@@ -1,0 +1,50 @@
+{
+  "version": "v16",
+  "calibrated_on": "D:\\CNTT-KLCN155-waste-detection\\data\\benchmark_gold_v16\\images\\val",
+  "default_threshold": 0.28,
+  "disabled_classes": [],
+  "per_class_thresholds": {
+    "battery": 0.2,
+    "biological": 0.18,
+    "cardboard": 0.22,
+    "clothes": 0.18,
+    "glass": 0.24,
+    "metal": 0.18,
+    "paper": 0.18,
+    "plastic": 0.24,
+    "shoes": 0.18,
+    "trash": 0.18
+  },
+  "wbf_v16": {
+    "fusion_mode": "avg",
+    "weights": [
+      0.55,
+      0.45
+    ],
+    "score_powers": [
+      1.0,
+      1.0
+    ],
+    "iou_threshold": 0.55,
+    "input_threshold": 0.04,
+    "coord_reference_index": 0,
+    "coord_snap_alpha": 0.65
+  },
+  "two_stage_v16": {
+    "classifier_path": "artifacts/v16_recovery/mobilenetv3_v16/best_model.pt",
+    "scoring_mode": "filter",
+    "background_reject_threshold": 0.21,
+    "strong_background_reject_threshold": 0.5,
+    "background_override_threshold": 0.52,
+    "reject_when_background_top1": true,
+    "background_damp_strength": 0.75
+  },
+  "sahi_v16": {
+    "adaptive": true,
+    "tile_size": 640,
+    "min_side_to_tile": 500,
+    "overlap": 0.2,
+    "merge": "nmm",
+    "ios_threshold": 0.48
+  }
+}

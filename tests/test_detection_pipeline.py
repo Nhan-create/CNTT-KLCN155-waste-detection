@@ -321,3 +321,163 @@ def test_per_class_threshold_filtering_and_smoother(tmp_path) -> None:
     )
     pipeline = build_detection_pipeline(object(), settings)
     assert pipeline is not None
+
+
+def test_suppress_cluster_boxes_exempts_trash_pile() -> None:
+    plastic_child = Detection(7, "plastic", 0.72, BoundingBox(20, 50, 90, 140))
+    cardboard_child = Detection(2, "cardboard", 0.65, BoundingBox(110, 55, 185, 145))
+    trash_pile = Detection(9, "trash", 0.60, BoundingBox(10, 40, 195, 160))
+
+    kept = suppress_cluster_boxes([trash_pile, plastic_child, cardboard_child])
+    assert {d.class_id for d in kept} == {"trash", "plastic", "cardboard"}
+
+    # Non-exempt class swallowing >=2 distinct children is still suppressed
+    plastic_cluster = Detection(7, "plastic", 0.50, BoundingBox(10, 40, 195, 160))
+    glass_child = Detection(4, "glass", 0.70, BoundingBox(20, 50, 90, 140))
+    metal_child = Detection(5, "metal", 0.68, BoundingBox(110, 55, 185, 145))
+    cleaned = suppress_cluster_boxes([plastic_cluster, glass_child, metal_child])
+    assert {d.class_id for d in cleaned} == {"glass", "metal"}
+
+
+def test_two_model_diverse_wbf_v16_and_factory(tmp_path) -> None:
+    from src.detection.factory import create_detector
+    from src.detection.fusion import FusionDetector
+    from src.detection.yolo import WasteDetector
+
+    empty = DetectionResult((), 640, 480, 10.0)
+    solo_p2 = DetectionResult(
+        (Detection(9, "trash", 0.50, BoundingBox(40, 80, 220, 260)),), 640, 480, 8.0
+    )
+    fused_solo = fuse_consensus_detections([empty, solo_p2], output_threshold=0.30)
+    assert len(fused_solo.detections) == 1
+    assert fused_solo.detections[0].class_id == "trash"
+    assert fused_solo.detections[0].confidence == pytest.approx(0.50 * 0.92, rel=1e-2)
+
+    s2_det = DetectionResult(
+        (Detection(9, "trash", 0.55, BoundingBox(42, 82, 218, 258)),), 640, 480, 10.0
+    )
+    fused_agree = fuse_consensus_detections([s2_det, solo_p2], output_threshold=0.30)
+    assert len(fused_agree.detections) == 1
+    assert fused_agree.detections[0].confidence == pytest.approx(0.55 + 0.18 * 0.50, rel=1e-2)
+
+    # Factory builds 2-model YOLO11s + YOLO11s-P2 consensus FusionDetector without SSDLite
+    p1 = tmp_path / "yolo11s_v16_s2.pt"
+    p2 = tmp_path / "yolo11s_p2_v16_640.pt"
+    p1.touch()
+    p2.touch()
+    wbf = create_detector(
+        "wbf",
+        p1,
+        secondary_model_path=p2,
+        device="cpu",
+        confidence_threshold=0.28,
+        fusion_mode="consensus",
+    )
+    assert isinstance(wbf, FusionDetector)
+    assert wbf.fusion_mode == "consensus"
+    assert len(wbf.detectors) == 2
+    assert all(isinstance(d, WasteDetector) for d in wbf.detectors)
+    assert wbf.fusion_options["score_powers"] == (1.0, 1.0)
+
+
+def test_adaptive_sahi_activates_on_640x480_and_nmm_merges_seam_halves() -> None:
+    from src.detection.tiling import non_maximum_merging
+
+    class CountingDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            w, h = image.size
+            return DetectionResult(
+                (Detection(9, "trash", 0.70, BoundingBox(20, 20, min(140, w), min(140, h))),),
+                w,
+                h,
+                5.0,
+            )
+
+    tiled = TiledDetector(CountingDetector(), tile_size=640, overlap=0.2, merge="nmm")
+    assert tiled.should_tile(640, 480) is True
+    assert tiled.effective_tile_size(640, 480) == 384
+    _ = tiled.detect_pil(Image.new("RGB", (640, 480)))
+    assert tiled.last_tile_count == 4
+
+    # Tiny 320x240 image skips tiling cleanly
+    assert tiled.should_tile(320, 240) is False
+    _ = tiled.detect_pil(Image.new("RGB", (320, 240)))
+    assert tiled.last_tile_count == 0
+
+    # NMM merges two border-sliced halves of one garbage bag straddling a tile seam
+    left_half = Detection(9, "trash", 0.64, BoundingBox(100, 100, 320, 240))
+    right_half = Detection(9, "trash", 0.58, BoundingBox(220, 100, 420, 240))
+    merged = non_maximum_merging(
+        [left_half, right_half],
+        iou_threshold=0.45,
+        ios_threshold=0.48,
+        border_flags=[True, True],
+    )
+    assert len(merged) == 1
+    assert merged[0].box == BoundingBox(100, 100, 420, 240)
+    assert merged[0].confidence == pytest.approx(0.64)
+
+    # Distinct adjacent bottles (not touching a seam, low IoU) stay separate
+    bottle_a = Detection(7, "plastic", 0.80, BoundingBox(10, 10, 60, 100))
+    bottle_b = Detection(7, "plastic", 0.76, BoundingBox(55, 10, 105, 100))
+    kept_pair = non_maximum_merging(
+        [bottle_a, bottle_b],
+        iou_threshold=0.45,
+        ios_threshold=0.48,
+        border_flags=[False, False],
+    )
+    assert len(kept_pair) == 2
+
+
+def test_two_stage_11class_background_rejection() -> None:
+    from src.detection.checkpoint import BACKGROUND_CLASS_NAME, CLASS_NAMES_WITH_BACKGROUND
+
+    class MultiProposalDetector:
+        def detect_pil(self, image: Image.Image) -> DetectionResult:
+            return DetectionResult(
+                (
+                    # Proposal 0: motorbike FP (moderate det conf) -> rejected by high p_bg
+                    Detection(5, "metal", 0.45, BoundingBox(5, 5, 45, 45)),
+                    # Proposal 1: real waste pile -> kept
+                    Detection(9, "trash", 0.76, BoundingBox(55, 5, 115, 65)),
+                    # Proposal 2: strong real waste box with marginal p_bg -> protected by override guard
+                    Detection(7, "plastic", 0.80, BoundingBox(5, 60, 50, 115)),
+                    # Proposal 3: high-conf motorbike FP with overwhelming p_bg >= 0.65 -> rejected
+                    Detection(8, "shoes", 0.78, BoundingBox(60, 70, 115, 115)),
+                ),
+                image.width,
+                image.height,
+                10.0,
+            )
+
+    class BgAwareClassifier:
+        class_names = CLASS_NAMES_WITH_BACKGROUND
+
+        def predict_proba(self, images):
+            rows = []
+            # 0: strong background (0.62)
+            r0 = [0.038] * 10 + [0.62]
+            # 1: clear trash (0.74), low bg (0.04)
+            r1 = [0.02] * 9 + [0.78, 0.04]
+            # 2: uncertain marginal bg (0.34) vs plastic (0.30)
+            r2 = [0.04] * 7 + [0.30, 0.04, 0.04, 0.34]
+            # 3: overwhelming background (0.82)
+            r3 = [0.018] * 10 + [0.82]
+            return [r0, r1, r2, r3][: len(images)]
+
+    stage = TwoStageDetector(
+        MultiProposalDetector(),
+        BgAwareClassifier(),
+        scoring_mode="filter",
+        background_reject_threshold=0.42,
+        strong_background_reject_threshold=0.65,
+        background_override_threshold=0.72,
+    )
+    res = stage.detect_pil(Image.new("RGB", (120, 120)))
+    assert stage.last_rejected_background_count == 2
+    assert [d.class_id for d in res.detections] == ["trash", "plastic"]
+    assert res.detections[0].confidence > res.detections[1].confidence
+    for det, detail in zip(res.detections, stage.last_details, strict=True):
+        assert det.class_id != BACKGROUND_CLASS_NAME
+        assert BACKGROUND_CLASS_NAME not in {cid for cid, _ in detail.top_k}
+        assert 0.0 <= detail.background_prob < 0.65

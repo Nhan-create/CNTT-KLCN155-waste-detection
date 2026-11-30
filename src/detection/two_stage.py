@@ -8,6 +8,7 @@ from typing import Protocol
 
 from PIL import Image
 
+from src.detection.checkpoint import BACKGROUND_CLASS_NAME
 from src.detection.coordinates import ensure_exif_orientation, padded_crop_box
 from src.detection.fusion import (
     Detector,
@@ -26,18 +27,32 @@ class BatchClassifier(Protocol):
     def predict_proba(self, images: Sequence[Image.Image]) -> list[list[float]]: ...
 
 
-def build_class_mapping(classifier_class_names: Sequence[str]) -> tuple[int, ...]:
-    """Ánh xạ thứ tự lớp của bộ phân loại sang thứ tự 10 lớp phát hiện chuẩn."""
+def parse_classifier_taxonomy(
+    classifier_class_names: Sequence[str],
+) -> tuple[tuple[int, ...], int | None]:
+    """Ánh xạ thứ tự lớp bộ phân loại (10 lớp hoặc 11 lớp kèm `background_not_waste`) sang 10 lớp chuẩn."""
     names = [str(name).strip().lower() for name in classifier_class_names]
     if len(set(names)) != len(names):
         raise ValueError(f"classifier class_names contain duplicates: {names}")
-    unknown = [name for name in names if name not in DETECTION_CLASS_NAMES]
+    bg_index = names.index(BACKGROUND_CLASS_NAME) if BACKGROUND_CLASS_NAME in names else None
+    waste_names = [name for name in names if name != BACKGROUND_CLASS_NAME]
+    unknown = [name for name in waste_names if name not in DETECTION_CLASS_NAMES]
     if unknown:
         raise ValueError(f"classifier class_names not in detection taxonomy: {unknown}")
-    missing = [name for name in DETECTION_CLASS_NAMES if name not in names]
+    missing = [name for name in DETECTION_CLASS_NAMES if name not in waste_names]
     if missing:
         raise ValueError(f"classifier is missing detection classes: {missing}")
-    return tuple(DETECTION_CLASS_NAMES.index(name) for name in names)
+    mapping = tuple(
+        -1 if name == BACKGROUND_CLASS_NAME else DETECTION_CLASS_NAMES.index(name)
+        for name in names
+    )
+    return mapping, bg_index
+
+
+def build_class_mapping(classifier_class_names: Sequence[str]) -> tuple[int, ...]:
+    """Ánh xạ thứ tự lớp của bộ phân loại sang thứ tự 10 lớp phát hiện chuẩn (-1 cho background)."""
+    mapping, _ = parse_classifier_taxonomy(classifier_class_names)
+    return mapping
 
 
 class MobileNetBatchAdapter:
@@ -68,10 +83,11 @@ class RefinedDetection:
     classifier_prob: float
     detector_class_id: str
     top_k: tuple[tuple[str, float], ...]
+    background_prob: float = 0.0
 
 
 class TwoStageDetector:
-    """Phân loại lại từng khung dự đoán bằng MobileNetV3."""
+    """Phân loại lại / diệt báo giả (background_not_waste) từng khung dự đoán bằng MobileNetV3."""
 
     def __init__(
         self,
@@ -89,11 +105,16 @@ class TwoStageDetector:
         detector_override_threshold: float = 0.55,
         classifier_override_floor: float = 0.50,
         weak_proposal_damp_threshold: float = 0.22,
+        background_reject_threshold: float = 0.42,
+        strong_background_reject_threshold: float = 0.65,
+        background_override_threshold: float = 0.72,
+        reject_when_background_top1: bool = True,
+        background_damp_strength: float = 0.45,
     ) -> None:
         if batch_size <= 0 or top_k <= 0 or max_detections <= 0:
             raise ValueError("batch_size, top_k and max_detections must be positive")
-        if scoring_mode not in ("product", "blend"):
-            raise ValueError("scoring_mode must be 'product' or 'blend'")
+        if scoring_mode not in ("product", "blend", "filter"):
+            raise ValueError("scoring_mode must be 'product', 'blend' or 'filter'")
         if not all(
             0 <= value <= 1
             for value in (
@@ -102,6 +123,10 @@ class TwoStageDetector:
                 blend_weight,
                 detector_override_threshold,
                 classifier_override_floor,
+                background_reject_threshold,
+                strong_background_reject_threshold,
+                background_override_threshold,
+                background_damp_strength,
             )
         ):
             raise ValueError("Thresholds and blend_weight must lie in [0, 1]")
@@ -109,7 +134,10 @@ class TwoStageDetector:
             raise ValueError("pad_ratio must be finite and non-negative")
         self.detector = detector
         self.classifier = classifier
-        self.mapping = build_class_mapping(classifier.class_names)
+        self.mapping, self.background_index = parse_classifier_taxonomy(classifier.class_names)
+        self._waste_indices = tuple(
+            idx for idx, mapped in enumerate(self.mapping) if mapped >= 0
+        )
         self.pad_ratio = pad_ratio
         self.batch_size = batch_size
         self.iou_threshold = iou_threshold
@@ -121,10 +149,29 @@ class TwoStageDetector:
         self.detector_override_threshold = detector_override_threshold
         self.classifier_override_floor = classifier_override_floor
         self.weak_proposal_damp_threshold = weak_proposal_damp_threshold
+        self.background_reject_threshold = background_reject_threshold
+        self.strong_background_reject_threshold = strong_background_reject_threshold
+        self.background_override_threshold = background_override_threshold
+        self.reject_when_background_top1 = reject_when_background_top1
+        self.background_damp_strength = background_damp_strength
         self.last_details: tuple[RefinedDetection, ...] = ()
+        self.last_rejected_background_count: int = 0
+
+    def _should_reject_background(
+        self, proposal_conf: float, bg_prob: float, best_waste_prob: float
+    ) -> bool:
+        if bg_prob >= self.strong_background_reject_threshold:
+            return True
+        if proposal_conf < self.background_override_threshold:
+            if bg_prob >= self.background_reject_threshold:
+                return True
+            if self.reject_when_background_top1 and bg_prob >= best_waste_prob:
+                return True
+        return False
 
     def refine(self, image: Image.Image, proposals: Sequence[Detection]) -> list[RefinedDetection]:
         refined = {}
+        self.last_rejected_background_count = 0
         for start in range(0, len(proposals), self.batch_size):
             batch = []
             crops = []
@@ -140,13 +187,30 @@ class TwoStageDetector:
             for proposal, row in zip(batch, probabilities, strict=True):
                 if len(row) != len(self.mapping) or any(not 0 <= p <= 1 for p in row):
                     raise ValueError("Invalid classifier probabilities")
-                ranks = sorted(range(len(row)), key=row.__getitem__, reverse=True)
+
+                bg_prob = (
+                    float(row[self.background_index])
+                    if self.background_index is not None
+                    else 0.0
+                )
+                ranks = sorted(self._waste_indices, key=row.__getitem__, reverse=True)
                 best = ranks[0]
                 best_prob = float(row[best])
-                # Guard: if detector is confident and classifier is unsure, preserve detector label
+
+                if self.background_index is not None and self._should_reject_background(
+                    proposal.confidence, bg_prob, best_prob
+                ):
+                    self.last_rejected_background_count += 1
+                    continue
+
                 best_class_index = self.mapping[best]
                 agrees = best_class_index == proposal.class_index
-                if (
+                if self.scoring_mode == "filter":
+                    class_index = proposal.class_index
+                    # Nhẹ nhàng giảm điểm nếu xác suất nền đáng kể nhưng giữ nguyên nhãn & recall của detector
+                    damp = 1.0 - self.background_damp_strength * bg_prob if self.background_index is not None else 1.0
+                    confidence = max(0.0, min(1.0, proposal.confidence * damp))
+                elif (
                     proposal.confidence >= self.detector_override_threshold
                     and best_prob < self.classifier_override_floor
                 ):
@@ -159,8 +223,6 @@ class TwoStageDetector:
                             self.blend_weight * proposal.confidence
                             + (1 - self.blend_weight) * best_prob
                         )
-                        # Dampen weak background proposals so closed-set classifier cannot
-                        # inflate <0.22 noise into high-confidence false positives.
                         if proposal.confidence < self.weak_proposal_damp_threshold:
                             geo = math.sqrt(max(0.0, proposal.confidence * best_prob))
                             if agrees:
@@ -183,8 +245,9 @@ class TwoStageDetector:
                     detector_class_id=proposal.class_id,
                     top_k=tuple(
                         (DETECTION_CLASS_NAMES[self.mapping[index]], row[index])
-                        for index in ranks[:self.top_k]
+                        for index in ranks[: self.top_k]
                     ),
+                    background_prob=bg_prob,
                 )
 
         survivors = class_wise_nms(

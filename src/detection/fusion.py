@@ -89,14 +89,20 @@ def suppress_cluster_boxes(
     child_iou_max: float = 0.40,
     max_child_area_ratio: float = 0.75,
     confidence_margin: float = 0.15,
+    exempt_classes: Sequence[str] = ("trash",),
 ) -> list[Detection]:
-    """Loại bỏ khung bao cụm lớn nuốt trọn >=2 vật thể con tách biệt bên trong."""
+    """Loại bỏ khung bao cụm lớn nuốt trọn >=2 vật thể con tách biệt bên trong.
+
+    Mặc định miễn trừ lớp `trash` để giữ nguyên khung bao đống rác / túi rác hỗn hợp
+    khi bên trong đống rác có các vật thể đơn lẻ (nhựa, bìa carton...) được bắt riêng.
+    """
     items = list(detections)
     if len(items) < min_children + 1:
         return items
+    exempt_set = {str(name).strip().lower() for name in exempt_classes}
     drop_indices: set[int] = set()
     for i, parent in enumerate(items):
-        if parent.box.area <= 0:
+        if parent.box.area <= 0 or parent.class_id.lower() in exempt_set:
             continue
         children = [
             other
@@ -207,6 +213,7 @@ def fuse_detections(
     max_detections: int = 100,
     cross_class_iou_threshold: float | None = 0.72,
     suppress_clusters: bool = True,
+    cluster_exempt_classes: Sequence[str] = ("trash",),
     coord_reference_index: int | None = None,
     coord_snap_alpha: float = 0.65,
 ) -> DetectionResult:
@@ -307,7 +314,7 @@ def fuse_detections(
             max_detections=max_detections,
         )
     if suppress_clusters:
-        fused_rows = suppress_cluster_boxes(fused_rows)
+        fused_rows = suppress_cluster_boxes(fused_rows, exempt_classes=cluster_exempt_classes)
     if output_threshold >= 0.15:
         fused_rows = suppress_nested_same_class(fused_rows)
     fused = tuple(fused_rows[:max_detections])
@@ -320,26 +327,32 @@ def fuse_detections(
 def fuse_consensus_detections(
     results: Sequence[DetectionResult],
     *,
-    weights: Sequence[float] = (0.58, 0.88, 1.00),
+    weights: Sequence[float] | None = None,
     score_powers: Sequence[float] | None = None,
     coord_weights: Sequence[float] | None = None,
-    single_factor: float = 0.75,
-    agree_bonus: float = 0.22,
+    single_factor: float = 0.92,
+    agree_bonus: float = 0.18,
     iou_threshold: float = 0.55,
-    confidence_threshold: float = 0.06,
+    confidence_threshold: float = 0.05,
     output_threshold: float = 0.0,
     max_detections: int = 100,
     cross_class_iou_threshold: float | None = 0.70,
     suppress_clusters: bool = True,
+    cluster_exempt_classes: Sequence[str] = ("trash",),
 ) -> DetectionResult:
-    """Hợp nhất đa mô hình giữ recall (Damped Consensus WBF):
-    - Không chia tụt điểm mô hình mạnh đi N lần khi chỉ 1 mô hình bắt được vật thể.
-    - Giảm nhẹ nhiễu đơn lẻ bằng single_factor và cộng thưởng đồng thuận khi >=2 mô hình trùng khớp.
-    - Ưu tiên tọa độ khung bao từ mô hình độ phân giải cao theo coord_weights.
+    """Hợp nhất đa mô hình giữ recall (Calibrated Consensus WBF V16):
+    - Hỗ trợ mượt mà cả cặp 2 mô hình khác họ (YOLO11s 800px + YOLO11s-P2 640px) lẫn 3 mô hình.
+    - Không bóp mạnh recall đơn lẻ (mặc định single_factor=0.92, score_powers=1.0) và cộng thưởng đồng thuận.
+    - Miễn trừ lớp `trash` khỏi lọc khung cụm để không xóa khung bao đống rác lớn.
     """
-    if not results or len(results) != len(weights):
+    if not results:
+        raise ValueError("Provide at least one detector result")
+    resolved_weights = (
+        tuple(1.0 for _ in results) if weights is None else tuple(float(w) for w in weights)
+    )
+    if len(results) != len(resolved_weights):
         raise ValueError("Provide one weight per detector result")
-    if any(not math.isfinite(w) or w <= 0 for w in weights):
+    if any(not math.isfinite(w) or w <= 0 for w in resolved_weights):
         raise ValueError("Fusion weights must be finite and positive")
     powers = (
         tuple(1.0 for _ in results)
@@ -349,7 +362,7 @@ def fuse_consensus_detections(
     if len(powers) != len(results) or any(not math.isfinite(p) or p <= 0 for p in powers):
         raise ValueError("score_powers must match detector count and be finite positive")
     c_weights = (
-        tuple(float(w) for w in weights)
+        tuple(float(w) for w in resolved_weights)
         if coord_weights is None
         else tuple(float(w) for w in coord_weights)
     )
@@ -364,7 +377,7 @@ def fuse_consensus_detections(
     width, height = results[0].image_width, results[0].image_height
     started = time.perf_counter()
     candidates: list[tuple[int, float, int, BoundingBox]] = []
-    for model_idx, (result, scale, power) in enumerate(zip(results, weights, powers, strict=True)):
+    for model_idx, (result, scale, power) in enumerate(zip(results, resolved_weights, powers, strict=True)):
         if (result.image_width, result.image_height) != (width, height):
             raise ValueError("Cannot fuse boxes from different image dimensions")
         for det in result.detections:
@@ -438,7 +451,7 @@ def fuse_consensus_detections(
             max_detections=max_detections,
         )
     if suppress_clusters:
-        fused_rows = suppress_cluster_boxes(fused_rows)
+        fused_rows = suppress_cluster_boxes(fused_rows, exempt_classes=cluster_exempt_classes)
     if output_threshold >= 0.15:
         fused_rows = suppress_nested_same_class(fused_rows)
     fused = tuple(fused_rows[:max_detections])
