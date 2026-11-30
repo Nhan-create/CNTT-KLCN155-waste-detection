@@ -130,7 +130,7 @@ def non_maximum_merging(
             seam_pair = is_border or cluster["has_border"]
             matched = (
                 ov_iou >= iou_threshold
-                or ov_ios >= contain_ios_threshold
+                or (ov_ios >= contain_ios_threshold and ov_iou >= 0.22)
                 or (seam_pair and ov_ios >= ios_threshold and ov_iou >= 0.20)
             )
             if matched and (ov_iou + ov_ios) > best_score:
@@ -230,12 +230,14 @@ class TiledDetector:
         self.last_tile_count = 0
 
     def effective_tile_size(self, width: int, height: int) -> int:
-        """Tính kích thước ô cắt thích ứng cho cả ảnh 500–640px lẫn ảnh siêu cao phân giải."""
+        """Tính kích thước ô cắt thích ứng mượt cho cả ảnh 500–1066px lẫn ảnh siêu cao phân giải."""
         longest = max(width, height)
-        if self.adaptive and longest <= self.tile_size and longest >= self.min_side_to_tile:
-            # Ảnh 500–640px dày đặc (vd. 640x480): thu nhỏ ô về ~60% cạnh dài (tối thiểu 320px) để zoom 2x2
+        if self.adaptive and longest >= self.min_side_to_tile:
+            # Ảnh 500–1066px (vd. 640x480 hoặc ảnh chụp 750x750): giữ tỷ lệ ~60% cạnh dài (<= tile_size)
+            # để luôn có phóng đại quang học thực ~1.67x trên lưới 2x2 thay vì rơi về ô 640px sát ảnh gốc.
             scaled = int(round(longest * self.adaptive_tile_ratio))
-            return max(min(self.min_adaptive_tile, longest - 1), min(self.tile_size, scaled))
+            if scaled < self.tile_size:
+                return max(min(self.min_adaptive_tile, longest - 1), scaled)
         if self.max_tiles_per_axis <= 1:
             return max(self.tile_size, longest)
         denom = 1.0 + (self.max_tiles_per_axis - 1) * (1.0 - self.overlap)

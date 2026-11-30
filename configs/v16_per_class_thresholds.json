@@ -1,27 +1,29 @@
 {
-  "version": "v16",
+  "version": "v16_wide",
   "calibrated_on": "D:\\CNTT-KLCN155-waste-detection\\data\\benchmark_gold_v16\\images\\val",
   "default_threshold": 0.28,
   "disabled_classes": [],
   "per_class_thresholds": {
     "battery": 0.2,
     "biological": 0.18,
-    "cardboard": 0.22,
+    "cardboard": 0.2,
     "clothes": 0.18,
-    "glass": 0.24,
+    "glass": 0.2,
     "metal": 0.18,
     "paper": 0.18,
-    "plastic": 0.24,
+    "plastic": 0.22,
     "shoes": 0.18,
     "trash": 0.18
   },
   "wbf_v16": {
     "fusion_mode": "avg",
     "weights": [
-      0.55,
-      0.45
+      0.4,
+      0.35,
+      0.25
     ],
     "score_powers": [
+      1.0,
       1.0,
       1.0
     ],
@@ -37,7 +39,7 @@
     "strong_background_reject_threshold": 0.5,
     "background_override_threshold": 0.52,
     "reject_when_background_top1": true,
-    "background_damp_strength": 0.75
+    "background_damp_strength": 0.7
   },
   "sahi_v16": {
     "adaptive": true,

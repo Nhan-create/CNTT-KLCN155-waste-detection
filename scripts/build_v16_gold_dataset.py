@@ -234,6 +234,12 @@ def main() -> None:
     parser.add_argument("--max-side", type=int, default=1280)
     parser.add_argument("--seed", type=int, default=1605)
     parser.add_argument("--min-class-boxes", type=int, default=1200)
+    parser.add_argument(
+        "--extra-pool",
+        action="append",
+        default=[],
+        help="Optional extra training pool formatted as TAG|IMAGES_DIR|LABELS_DIR (repeatable)",
+    )
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
 
@@ -270,6 +276,11 @@ def main() -> None:
         ("t4hn", REPO / "data" / "v16_vn_field_pack" / "hard_negatives" / "images", REPO / "data" / "v16_vn_field_pack" / "hard_negatives" / "labels"),
         ("t5rf", REPO / "data" / "v16_scarce_and_dense_pack" / "images", REPO / "data" / "v16_scarce_and_dense_pack" / "labels"),
     ]
+    for spec in args.extra_pool:
+        parts = spec.split("|")
+        if len(parts) != 3:
+            raise SystemExit(f"Invalid --extra-pool spec (expected TAG|IMAGES_DIR|LABELS_DIR): {spec}")
+        sources.append((parts[0].strip(), Path(parts[1].strip()), Path(parts[2].strip())))
 
     train_sha: set[str] = set()
     link_modes = Counter()

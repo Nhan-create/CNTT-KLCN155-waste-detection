@@ -396,6 +396,8 @@ def test_adaptive_sahi_activates_on_640x480_and_nmm_merges_seam_halves() -> None
     tiled = TiledDetector(CountingDetector(), tile_size=640, overlap=0.2, merge="nmm")
     assert tiled.should_tile(640, 480) is True
     assert tiled.effective_tile_size(640, 480) == 384
+    assert tiled.effective_tile_size(720, 720) == 432
+    assert tiled.effective_tile_size(960, 720) == 576
     _ = tiled.detect_pil(Image.new("RGB", (640, 480)))
     assert tiled.last_tile_count == 4
 

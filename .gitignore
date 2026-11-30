@@ -45,6 +45,7 @@ env/
 /reports/
 /CNTT-KLCN155_HuynhThiChauLan/
 /CNTT-KLCN155_BaoCao_KLCN*.pptx
+~$*
 /Ultralytics/
 
 # Chỉ đưa năm checkpoint của ứng dụng vào Git
@@ -79,6 +80,8 @@ mobileclip_*.ts
 # Authentication material must stay outside the repository
 kaggle.json
 .kaggle/
+.env
+.env.*
 
 # Test, lint, notebook, and coverage caches
 .pytest_cache/
