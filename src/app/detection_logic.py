@@ -133,15 +133,26 @@ def build_detection_pipeline(base_detector, settings, classifier=None):
 
     detector = base_detector
     if settings.enable_tiling:
+        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
         from src.detection.tiling import TiledDetector
 
-        detector = TiledDetector(
-            detector,
-            tile_size=settings.tile_size,
-            overlap=settings.tile_overlap,
-            iou_threshold=settings.iou_threshold,
-            max_detections=settings.max_detections,
-        )
+        if isinstance(detector, GeminiHybridDetector):
+            tiled_local = TiledDetector(
+                detector.local_detector,
+                tile_size=settings.tile_size,
+                overlap=settings.tile_overlap,
+                iou_threshold=settings.iou_threshold,
+                max_detections=settings.max_detections,
+            )
+            detector = detector.with_local_detector(tiled_local)
+        elif not isinstance(detector, GeminiWasteDetector):
+            detector = TiledDetector(
+                detector,
+                tile_size=settings.tile_size,
+                overlap=settings.tile_overlap,
+                iou_threshold=settings.iou_threshold,
+                max_detections=settings.max_detections,
+            )
     if settings.enable_two_stage:
         from src.detection.two_stage import MobileNetBatchAdapter, TwoStageDetector
 

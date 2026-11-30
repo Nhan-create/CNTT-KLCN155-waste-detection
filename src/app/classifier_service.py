@@ -184,26 +184,105 @@ class MobileNetClassifier:
             bg_prob = 0.0
             waste_probs = probs
         top_indices = np.argsort(waste_probs)[::-1][: min(5, len(self.waste_class_names))]
-        top_probs = [
-            (
-                self.waste_class_names[int(idx)],
-                VI_LABELS.get(self.waste_class_names[int(idx)], self.waste_class_names[int(idx)]),
-                float(waste_probs[int(idx)]),
-            )
-            for idx in top_indices
-        ]
-        best_id, best_vi, best_conf = top_probs[0]
-        bin_name, bin_guide = BIN_RECOMMENDATIONS.get(
-            best_id, ("Thùng thông thường", "Phân loại theo quy định tại nguồn.")
+        return build_classification_output(
+            self.waste_class_names,
+            waste_probs,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+            bg_prob=bg_prob,
         )
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        return ClassificationOutput(
-            class_id=best_id,
-            class_name_vi=best_vi,
-            confidence=best_conf,
-            top_probabilities=top_probs,
-            bin_name=bin_name,
-            bin_guide=bin_guide,
-            processing_ms=elapsed_ms,
-            background_probability=bg_prob,
+
+
+def build_classification_output(
+    waste_class_names: list[str],
+    waste_probs: np.ndarray,
+    *,
+    elapsed_ms: float,
+    bg_prob: float = 0.0,
+) -> ClassificationOutput:
+    top_indices = np.argsort(waste_probs)[::-1][: min(5, len(waste_class_names))]
+    top_probs = [
+        (
+            waste_class_names[int(idx)],
+            VI_LABELS.get(waste_class_names[int(idx)], waste_class_names[int(idx)]),
+            float(waste_probs[int(idx)]),
         )
+        for idx in top_indices
+    ]
+    best_id, best_vi, best_conf = top_probs[0]
+    bin_name, bin_guide = BIN_RECOMMENDATIONS.get(
+        best_id, ("Thùng thông thường", "Phân loại theo quy định tại nguồn.")
+    )
+    return ClassificationOutput(
+        class_id=best_id,
+        class_name_vi=best_vi,
+        confidence=best_conf,
+        top_probabilities=top_probs,
+        bin_name=bin_name,
+        bin_guide=bin_guide,
+        processing_ms=elapsed_ms,
+        background_probability=bg_prob,
+    )
+
+
+def classify_pil_gemini(
+    image: Image.Image,
+    *,
+    model: str | None = None,
+    api_key: str | None = None,
+) -> ClassificationOutput:
+    """Transparent standalone Gemini VLM classification over the 10 canonical waste classes."""
+    from src.detection.gemini_detector import classify_image_with_gemini
+
+    started = time.perf_counter()
+    names = list(CLASS_NAMES)
+    probs_map = classify_image_with_gemini(image, model=model, api_key=api_key)
+    arr = np.array([probs_map.get(name, 0.0) for name in names], dtype=np.float32)
+    return build_classification_output(
+        names, arr, elapsed_ms=(time.perf_counter() - started) * 1000.0
+    )
+
+
+def classify_pil_hybrid(
+    classifier: MobileNetClassifier,
+    image: Image.Image,
+    *,
+    local_weight: float = 0.45,
+    model: str | None = None,
+    api_key: str | None = None,
+) -> ClassificationOutput:
+    """Transparent Hybrid single-object classifier: blends local MobileNetV3-Large + Gemini VLM."""
+    import concurrent.futures
+
+    from src.detection.gemini_detector import classify_image_with_gemini
+
+    started = time.perf_counter()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_local = pool.submit(classifier.predict_raw_probabilities, image)
+        f_gemini = pool.submit(classify_image_with_gemini, image, model=model, api_key=api_key)
+        raw_local = f_local.result()
+        gemini_map = f_gemini.result()
+
+    if classifier.background_index is not None:
+        bg_prob = float(raw_local[classifier.background_index])
+        local_waste = np.asarray(raw_local[: classifier.background_index], dtype=np.float32)
+    else:
+        bg_prob = 0.0
+        local_waste = np.asarray(raw_local, dtype=np.float32)
+
+    local_sum = float(np.sum(local_waste))
+    if local_sum > 0.0:
+        local_waste = local_waste / local_sum
+
+    names = list(classifier.waste_class_names)
+    gemini_vec = np.array([gemini_map.get(name, 0.0) for name in names], dtype=np.float32)
+    blended = local_weight * local_waste + (1.0 - local_weight) * gemini_vec
+    b_sum = float(np.sum(blended))
+    if b_sum > 0.0:
+        blended = blended / b_sum
+
+    return build_classification_output(
+        names,
+        blended,
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        bg_prob=bg_prob,
+    )

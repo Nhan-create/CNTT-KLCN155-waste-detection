@@ -30,6 +30,8 @@ DEFAULT_YOLOV8S_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11_s2/weights/best.
 DEFAULT_YOLOV8S_V11_S1_PATH = ARTIFACTS / "v11_upgrade/yolov8s_v11/weights/best.pt"
 DEFAULT_YOLOV8S_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8s_v10/weights/best.pt"
 DEFAULT_YOLOV8S_V91_PATH = ARTIFACTS / "autonomous_v9/task6b/yolov8s_v9_1_balanced/weights/best.pt"
+DEFAULT_YOLO11S_V16_WIDE_PATH = ARTIFACTS / "v16_recovery/yolo11s_v16_wide_s2/weights/best.pt"
+DEFAULT_YOLO11S_P2_V16_WIDE_PATH = ARTIFACTS / "v16_recovery/yolo11s_p2_v16_wide_640/weights/best.pt"
 DEFAULT_YOLO11S_V16_PATH = ARTIFACTS / "v16_recovery/yolo11s_v16_s2/weights/best.pt"
 DEFAULT_YOLO11S_P2_V16_PATH = ARTIFACTS / "v16_recovery/yolo11s_p2_v16_640/weights/best.pt"
 DEFAULT_YOLO11S_V15_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v15_s2/weights/best_v15.pt"
@@ -53,7 +55,14 @@ def _first_existing(*candidates: Path) -> Path:
     return candidates[-1]
 
 
-HAS_V16_WBF_PAIR = DEFAULT_YOLO11S_V16_PATH.is_file() and DEFAULT_YOLO11S_P2_V16_PATH.is_file()
+HAS_V16_WIDE_TRIO = (
+    DEFAULT_YOLO11S_V16_WIDE_PATH.is_file()
+    and DEFAULT_YOLO11S_V16_PATH.is_file()
+    and DEFAULT_YOLO11S_P2_V16_WIDE_PATH.is_file()
+)
+HAS_V16_WBF_PAIR = HAS_V16_WIDE_TRIO or (
+    DEFAULT_YOLO11S_V16_PATH.is_file() and DEFAULT_YOLO11S_P2_V16_PATH.is_file()
+)
 
 DEFAULT_SSDLITE_PATH = _first_existing(
     DEFAULT_SSDLITE_V16_PATH,
@@ -84,6 +93,7 @@ DEFAULT_YOLOV8S_PATH = _first_existing(
     DEFAULT_YOLOV8S_V91_PATH,
 )
 DEFAULT_YOLO11S_PATH = _first_existing(
+    DEFAULT_YOLO11S_V16_WIDE_PATH,
     DEFAULT_YOLO11S_V16_PATH,
     DEFAULT_YOLO11S_V15_PATH,
     DEFAULT_YOLO11S_V14_PATH,
@@ -91,21 +101,31 @@ DEFAULT_YOLO11S_PATH = _first_existing(
     DEFAULT_YOLO11S_V12_PATH,
 )
 DEFAULT_YOLO11S_P2_PATH = _first_existing(
+    DEFAULT_YOLO11S_P2_V16_WIDE_PATH,
     DEFAULT_YOLO11S_P2_V16_PATH,
     DEFAULT_YOLO11S_V14_PATH,
     DEFAULT_YOLO_PATH,
 )
 DEFAULT_WBF_PRIMARY_PATH = (
-    DEFAULT_YOLO11S_V16_PATH if HAS_V16_WBF_PAIR else DEFAULT_WBF_SSDLITE_PATH
+    DEFAULT_YOLO11S_V16_WIDE_PATH
+    if HAS_V16_WIDE_TRIO
+    else (DEFAULT_YOLO11S_V16_PATH if HAS_V16_WBF_PAIR else DEFAULT_WBF_SSDLITE_PATH)
 )
 DEFAULT_WBF_SECONDARY_PATH = (
-    DEFAULT_YOLO11S_P2_V16_PATH
-    if HAS_V16_WBF_PAIR
-    else _first_existing(
-        DEFAULT_YOLO11S_V14_PATH,
-        DEFAULT_YOLO11S_V12_PATH,
-        DEFAULT_YOLO_PATH,
+    DEFAULT_YOLO11S_V16_PATH
+    if HAS_V16_WIDE_TRIO
+    else (
+        DEFAULT_YOLO11S_P2_V16_PATH
+        if HAS_V16_WBF_PAIR
+        else _first_existing(
+            DEFAULT_YOLO11S_V14_PATH,
+            DEFAULT_YOLO11S_V12_PATH,
+            DEFAULT_YOLO_PATH,
+        )
     )
+)
+DEFAULT_WBF_TERTIARY_PATH = (
+    DEFAULT_YOLO11S_P2_V16_WIDE_PATH if HAS_V16_WIDE_TRIO else None
 )
 DEFAULT_CLASSIFIER_PATH = _first_existing(
     DEFAULT_CLASSIFIER_V16_PATH,
@@ -113,7 +133,19 @@ DEFAULT_CLASSIFIER_PATH = _first_existing(
     DEFAULT_CLASSIFIER_V9_PATH,
     DEFAULT_CLASSIFIER_PROD_PATH,
 )
-DETECTION_BACKENDS = ("ssdlite", "yolov8n", "yolov8s", "yolo11s", "yolo11s-p2", "wbf")
+DETECTION_BACKENDS = (
+    "ssdlite",
+    "yolov8n",
+    "yolov8s",
+    "yolo11s",
+    "yolo11s-p2",
+    "wbf",
+    "gemini_hybrid",
+    "gemini_ssdlite",
+    "gemini_yolov8n",
+    "gemini",
+)
+GEMINI_BACKENDS = ("gemini", "gemini_hybrid", "gemini_ssdlite", "gemini_yolov8n")
 
 
 @dataclass(frozen=True)
@@ -133,9 +165,21 @@ class DetectionWebSettings:
     image_size: int | None = None
     max_detections: int = 100
     fusion_mode: str = "avg" if HAS_V16_WBF_PAIR else "consensus"
-    fusion_weights: tuple[float, ...] = (0.55, 0.45) if HAS_V16_WBF_PAIR else (0.62, 0.95, 1.00)
-    fusion_score_powers: tuple[float, ...] = (1.0, 1.0) if HAS_V16_WBF_PAIR else (1.5, 1.0, 1.0)
-    fusion_coord_weights: tuple[float, ...] = (0.65, 0.35) if HAS_V16_WBF_PAIR else (0.12, 0.42, 0.46)
+    fusion_weights: tuple[float, ...] = (
+        (0.40, 0.35, 0.25)
+        if HAS_V16_WIDE_TRIO
+        else ((0.55, 0.45) if HAS_V16_WBF_PAIR else (0.62, 0.95, 1.00))
+    )
+    fusion_score_powers: tuple[float, ...] = (
+        (1.0, 1.0, 1.0)
+        if HAS_V16_WIDE_TRIO
+        else ((1.0, 1.0) if HAS_V16_WBF_PAIR else (1.5, 1.0, 1.0))
+    )
+    fusion_coord_weights: tuple[float, ...] = (
+        (0.40, 0.35, 0.25)
+        if HAS_V16_WIDE_TRIO
+        else ((0.65, 0.35) if HAS_V16_WBF_PAIR else (0.12, 0.42, 0.46))
+    )
     fusion_single_factor: float = 0.92
     fusion_agree_bonus: float = 0.18
     fusion_iou_threshold: float = 0.55
@@ -156,7 +200,7 @@ class DetectionWebSettings:
     two_stage_strong_background_reject_threshold: float = 0.50
     two_stage_background_override_threshold: float = 0.52
     two_stage_reject_when_background_top1: bool = True
-    two_stage_background_damp_strength: float = 0.75
+    two_stage_background_damp_strength: float = 0.70 if HAS_V16_WIDE_TRIO else 0.75
 
 
 def detector_input_threshold(settings: DetectionWebSettings) -> float:
@@ -324,7 +368,7 @@ def parse_detection_settings(
     if unknown:
         raise ValueError(f"Unknown detector options: {' '.join(unknown)}")
 
-    if values.backend == "yolov8n":
+    if values.backend in ("yolov8n", "gemini_yolov8n"):
         default_path = DEFAULT_YOLO_PATH
     elif values.backend == "yolov8s":
         default_path = values.yolov8s_detector or DEFAULT_YOLOV8S_PATH
@@ -332,14 +376,18 @@ def parse_detection_settings(
         default_path = values.yolo11s_detector or DEFAULT_YOLO11S_PATH
     elif values.backend == "yolo11s-p2":
         default_path = values.yolo11s_p2_detector or DEFAULT_YOLO11S_P2_PATH
-    elif values.backend == "wbf":
+    elif values.backend in ("wbf", "gemini_hybrid"):
         default_path = DEFAULT_WBF_PRIMARY_PATH
     else:
         default_path = DEFAULT_SSDLITE_PATH
 
     per_class, disabled = (), ()
     resolved_thresholds_path = values.thresholds
-    if resolved_thresholds_path is None and values.backend == "wbf" and DEFAULT_V16_THRESHOLDS_PATH.is_file():
+    if (
+        resolved_thresholds_path is None
+        and values.backend in ("wbf", "gemini_hybrid")
+        and DEFAULT_V16_THRESHOLDS_PATH.is_file()
+    ):
         resolved_thresholds_path = DEFAULT_V16_THRESHOLDS_PATH
     if resolved_thresholds_path:
         per_class, disabled = load_threshold_configuration(resolved_thresholds_path)
@@ -354,17 +402,18 @@ def parse_detection_settings(
     )
     resolved_secondary = (
         values.secondary_detector
-        or (DEFAULT_WBF_SECONDARY_PATH if values.backend == "wbf" else None)
+        or (DEFAULT_WBF_SECONDARY_PATH if values.backend in ("wbf", "gemini_hybrid") else None)
     )
     resolved_tertiary = values.tertiary_detector
-    if (
-        resolved_tertiary is None
-        and values.backend == "wbf"
-        and not HAS_V16_WBF_PAIR
-        and resolved_yolo11s.is_file()
-        and resolved_yolo11s != resolved_secondary
-    ):
-        resolved_tertiary = resolved_yolo11s
+    if resolved_tertiary is None and values.backend in ("wbf", "gemini_hybrid"):
+        if HAS_V16_WIDE_TRIO:
+            resolved_tertiary = DEFAULT_WBF_TERTIARY_PATH
+        elif (
+            not HAS_V16_WBF_PAIR
+            and resolved_yolo11s.is_file()
+            and resolved_yolo11s != resolved_secondary
+        ):
+            resolved_tertiary = resolved_yolo11s
 
     settings = DetectionWebSettings(
         model_path=values.detector or default_path,
@@ -372,11 +421,11 @@ def parse_detection_settings(
         secondary_model_path=resolved_secondary,
         tertiary_model_path=resolved_tertiary,
         ssdlite_model_path=(
-            values.detector if values.backend == "ssdlite" and values.detector
+            values.detector if values.backend in ("ssdlite", "gemini_ssdlite") and values.detector
             else DEFAULT_SSDLITE_PATH
         ),
         yolov8n_model_path=(
-            values.detector if values.backend == "yolov8n" and values.detector
+            values.detector if values.backend in ("yolov8n", "gemini_yolov8n") and values.detector
             else DEFAULT_YOLO_PATH
         ),
         yolov8s_model_path=(
@@ -406,14 +455,26 @@ def parse_detection_settings(
 
 
 def detector_problem(settings: DetectionWebSettings) -> str | None:
+    if settings.backend in GEMINI_BACKENDS:
+        from src.detection.gemini_detector import load_gemini_api_key
+
+        if not load_gemini_api_key():
+            return (
+                "Chưa cấu hình GEMINI_API_KEY (trong biến môi trường hoặc tệp .env.local / .env) "
+                "cho chế độ tích hợp Gemini API."
+            )
+        if settings.backend == "gemini":
+            if settings.enable_two_stage and not settings.classifier_path.is_file():
+                return f"Không tìm thấy trọng số MobileNetV3 tại {settings.classifier_path}"
+            return None
     if not settings.model_path.is_file():
         return f"Không tìm thấy trọng số phát hiện tại {settings.model_path}"
-    if settings.backend == "wbf" and (
+    if settings.backend in ("wbf", "gemini_hybrid") and (
         settings.secondary_model_path is None or not settings.secondary_model_path.is_file()
     ):
         return "WBF cần ít nhất 2 trọng số mô hình phát hiện hợp lệ."
     if (
-        settings.backend == "wbf"
+        settings.backend in ("wbf", "gemini_hybrid")
         and settings.tertiary_model_path is not None
         and not settings.tertiary_model_path.is_file()
     ):
@@ -428,7 +489,7 @@ def paths_for_backend(
 ) -> tuple[Path, Path | None]:
     if backend not in DETECTION_BACKENDS:
         raise ValueError(f"backend must be one of {DETECTION_BACKENDS}")
-    if backend == "yolov8n":
+    if backend in ("yolov8n", "gemini_yolov8n"):
         return settings.yolov8n_model_path, None
     if backend == "yolov8s":
         return settings.yolov8s_model_path, None
@@ -436,11 +497,13 @@ def paths_for_backend(
         return settings.yolo11s_model_path, None
     if backend == "yolo11s-p2":
         return settings.yolo11s_p2_model_path, None
-    if backend == "ssdlite":
+    if backend in ("ssdlite", "gemini_ssdlite"):
         return settings.ssdlite_model_path, None
+    if backend == "gemini":
+        return settings.model_path, None
     wbf_primary = (
         settings.model_path
-        if settings.backend == "wbf"
+        if settings.backend in ("wbf", "gemini_hybrid")
         else DEFAULT_WBF_PRIMARY_PATH
     )
     wbf_secondary = settings.secondary_model_path or DEFAULT_WBF_SECONDARY_PATH
@@ -450,10 +513,12 @@ def paths_for_backend(
 def tertiary_path_for_backend(
     settings: DetectionWebSettings, backend: str
 ) -> Path | None:
-    if backend != "wbf":
+    if backend not in ("wbf", "gemini_hybrid"):
         return None
     if settings.tertiary_model_path is not None:
         return settings.tertiary_model_path
+    if HAS_V16_WIDE_TRIO:
+        return DEFAULT_WBF_TERTIARY_PATH
     if HAS_V16_WBF_PAIR:
         return None
     secondary = settings.secondary_model_path or DEFAULT_WBF_SECONDARY_PATH

@@ -140,6 +140,17 @@ def test_analyze_image_file_and_zip_archive() -> None:
 
 
 def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
+    from src.detection.gemini_detector import GeminiWasteDetector
+
+    gemini_calls = {"n": 0}
+
+    def _fake_gemini_call(self, rgb):
+        gemini_calls["n"] += 1
+        return '[{"label": "glass", "box_2d": [100, 100, 800, 800], "confidence": 0.91}]'
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(GeminiWasteDetector, "_call_api", _fake_gemini_call)
+
     buffer = io.BytesIO()
     Image.new("RGB", (64, 64), "white").save(buffer, format="PNG")
     upload = ("sample.png", buffer.getvalue(), "image/png")
@@ -148,16 +159,16 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
     app = AppTest.from_file(entrypoint, default_timeout=25).run()
     expected_options = (
         [
-            "WBF V16 (Hợp nhất tốt nhất)",
-            "YOLO11s V16 (Đơn tốt nhất)",
-            "YOLO11s-P2 V16 (Đa tỉ lệ / Vật nhỏ)",
-            "SSDLite512 V16 (Nhẹ / Nhanh)",
+            "WBF",
+            "SSDLite320-MobileNetV3 (Mô hình chính)",
+            "YOLOv8n (Mô hình đối chứng)",
         ]
         if HAS_V16_WBF_PAIR
         else [
-            "SSDLite512 V15 (Nhẹ / Nhanh)",
-            "YOLO11s V15 (Đơn tốt nhất)",
             "WBF V15 (Hợp nhất tốt nhất)",
+            "WBF",
+            "SSDLite320-MobileNetV3 (Mô hình chính)",
+            "YOLOv8n (Mô hình đối chứng)",
         ]
     )
     assert list(app.sidebar.selectbox[0].options) == expected_options
@@ -167,12 +178,19 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
     app.file_uploader(key="detect_uploader").set_value([upload]).run()
     app.button[0].click().run()
     assert not app.exception
+    assert gemini_calls["n"] == 1
     assert {button.label for button in app.get("download_button")} == {
         "Tải gói nén (.ZIP)",
         "Tải ảnh kết quả (.PNG)",
         "Tải bảng phát hiện (.CSV)",
     }
     assert len(app.text_input) == 0
+
+    # Switching to YOLOv8n (Mô hình đối chứng) also runs Gemini hybrid detection cleanly
+    app.sidebar.selectbox[0].select("YOLOv8n (Mô hình đối chứng)").run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert gemini_calls["n"] == 2
 
 
 def test_clipboard_paste_script_is_invisible_and_handles_paste() -> None:

@@ -62,6 +62,83 @@ def create_detector(
         return WasteDetector(
             model_path, image_size=image_size, expected_backend=backend, **options
         )
+    if backend == "gemini":
+        from src.detection.gemini_detector import GeminiWasteDetector
+
+        return GeminiWasteDetector(
+            confidence_threshold=confidence_threshold,
+            max_detections=max_detections,
+        )
+    if backend == "gemini_ssdlite":
+        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
+
+        local_ssd = SSDLiteWasteDetector(model_path, image_size=image_size, **options)
+        gemini_det = GeminiWasteDetector(
+            confidence_threshold=min(0.20, confidence_threshold),
+            max_detections=max_detections,
+        )
+        return GeminiHybridDetector(
+            local_ssd,
+            gemini_det,
+            fusion_strategy="semantic",
+            local_coord_weight=0.15,
+            unmatched_local_min_conf=0.78,
+            unmatched_local_scale=0.78,
+            output_threshold=confidence_threshold,
+            max_detections=max_detections,
+        )
+    if backend == "gemini_yolov8n":
+        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
+
+        local_yolo = WasteDetector(
+            model_path, image_size=image_size, expected_backend="yolov8n", **options
+        )
+        gemini_det = GeminiWasteDetector(
+            confidence_threshold=min(0.20, confidence_threshold),
+            max_detections=max_detections,
+        )
+        return GeminiHybridDetector(
+            local_yolo,
+            gemini_det,
+            fusion_strategy="semantic",
+            local_coord_weight=0.45,
+            unmatched_local_min_conf=0.60,
+            unmatched_local_scale=0.85,
+            output_threshold=confidence_threshold,
+            max_detections=max_detections,
+        )
+    if backend == "gemini_hybrid":
+        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
+
+        local_wbf = create_detector(
+            "wbf",
+            model_path,
+            secondary_model_path=secondary_model_path,
+            tertiary_model_path=tertiary_model_path,
+            device=device,
+            confidence_threshold=confidence_threshold,
+            iou_threshold=iou_threshold,
+            image_size=image_size,
+            max_detections=max_detections,
+            fusion_weights=fusion_weights,
+            fusion_score_powers=fusion_score_powers,
+            fusion_iou_threshold=fusion_iou_threshold,
+            fusion_input_threshold=fusion_input_threshold,
+            fusion_mode=fusion_mode,
+            fusion_single_factor=fusion_single_factor,
+            fusion_agree_bonus=fusion_agree_bonus,
+            fusion_coord_weights=fusion_coord_weights,
+        )
+        gemini_det = GeminiWasteDetector(
+            confidence_threshold=max(0.20, confidence_threshold),
+            max_detections=max_detections,
+        )
+        return GeminiHybridDetector(
+            local_wbf,
+            gemini_det,
+            output_threshold=confidence_threshold,
+            max_detections=max_detections,
+        )
     if backend != "wbf":
         raise ValueError(f"Unknown detector backend: {backend}")
     if secondary_model_path is None:
@@ -119,13 +196,13 @@ def create_detector(
             max_detections=max_detections,
         )
     if count == 3:
-        weights = fusion_weights if len(fusion_weights) == 3 else (0.30, 0.30, 0.40)
+        weights = fusion_weights if len(fusion_weights) == 3 else ((0.30, 0.30, 0.40) if first_is_ssd else (0.40, 0.35, 0.25))
         powers = (
             fusion_score_powers
             if fusion_score_powers is not None and len(fusion_score_powers) == 3
             else ((1.5, 1.0, 1.0) if first_is_ssd else (1.0, 1.0, 1.0))
         )
-        coord_ref, coord_alpha = 2, 0.60
+        coord_ref, coord_alpha = (2, 0.60) if first_is_ssd else (0, 0.65)
     else:
         weights = fusion_weights if len(fusion_weights) == 2 else ((0.40, 0.60) if first_is_ssd else (0.55, 0.45))
         powers = (

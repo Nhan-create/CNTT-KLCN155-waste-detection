@@ -47,15 +47,27 @@ st.set_page_config(
 )
 st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 
-WEB_DETECTION_BACKENDS = ("wbf", "yolo11s", "yolo11s-p2", "ssdlite") if HAS_V16_WBF_PAIR else ("ssdlite", "yolo11s", "wbf")
+WEB_DETECTION_BACKENDS = (
+    ("gemini_hybrid", "gemini_ssdlite", "gemini_yolov8n")
+    if HAS_V16_WBF_PAIR
+    else ("wbf", "gemini_hybrid", "gemini_ssdlite", "gemini_yolov8n")
+)
 
 MODEL_NAMES = {
     "wbf": "WBF V16 (Hợp nhất tốt nhất)" if HAS_V16_WBF_PAIR else "WBF V15 (Hợp nhất tốt nhất)",
+    "gemini_hybrid": "WBF",
+    "gemini_ssdlite": "SSDLite320-MobileNetV3 (Mô hình chính)",
+    "gemini_yolov8n": "YOLOv8n (Mô hình đối chứng)",
+    "gemini": "Gemini VLM (API ngoài)",
     "yolo11s": "YOLO11s V16 (Đơn tốt nhất)" if HAS_V16_WBF_PAIR else "YOLO11s V15 (Đơn tốt nhất)",
-    "yolo11s-p2": "YOLO11s-P2 V16 (Đa tỉ lệ / Vật nhỏ)",
-    "ssdlite": "SSDLite512 V16 (Nhẹ / Nhanh)" if HAS_V16_WBF_PAIR else "SSDLite512 V15 (Nhẹ / Nhanh)",
-    "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
+    "yolo11s-p2": "YOLO11s-P2 V16 (Vật nhỏ)",
+    "ssdlite": "SSDLite320-MobileNetV3 (Thuần cục bộ)",
+    "yolov8n": "YOLOv8n (Thuần cục bộ)",
     "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
+}
+
+CLASSIFIER_MODEL_NAMES = {
+    "mobilenet": "MobileNetV3-Large",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]
@@ -131,7 +143,7 @@ def main() -> None:
         "--backend" in sys.argv[1:] or bool(os.environ.get("WASTE_DETECTOR_BACKEND"))
     )
     initial_backend = (
-        settings.backend if explicit_backend else ("wbf" if HAS_V16_WBF_PAIR else settings.backend)
+        settings.backend if explicit_backend else "gemini_ssdlite"
     )
     explicit_two_stage = (
         "--enable-two-stage" in sys.argv[1:] or bool(os.environ.get("WASTE_ENABLE_TWO_STAGE"))
@@ -167,10 +179,10 @@ def main() -> None:
     active_per_class = settings.per_class_thresholds
     active_disabled = settings.disabled_classes
     active_thr_path = settings.thresholds_path
-    if backend == "wbf" and not active_per_class and DEFAULT_V16_THRESHOLDS_PATH.is_file():
+    if backend in ("wbf", "gemini_hybrid") and not active_per_class and DEFAULT_V16_THRESHOLDS_PATH.is_file():
         active_per_class, active_disabled = load_threshold_configuration(DEFAULT_V16_THRESHOLDS_PATH)
         active_thr_path = DEFAULT_V16_THRESHOLDS_PATH
-    elif backend != "wbf" and active_thr_path == DEFAULT_V16_THRESHOLDS_PATH:
+    elif backend not in ("wbf", "gemini_hybrid") and active_thr_path == DEFAULT_V16_THRESHOLDS_PATH:
         active_per_class, active_disabled, active_thr_path = (), (), None
 
     if active_per_class:
@@ -202,6 +214,13 @@ def main() -> None:
 
 
 def classify_image(settings: DetectionWebSettings) -> None:
+    st.selectbox(
+        "Mô hình phân loại đơn vật thể",
+        ("mobilenet",),
+        index=0,
+        format_func=CLASSIFIER_MODEL_NAMES.__getitem__,
+        key="classify_backend",
+    )
     uploaded = st.file_uploader(
         "Chọn ảnh một vật thể", type=IMAGE_TYPES, key="classify_uploader"
     )
@@ -258,7 +277,9 @@ def detect_images(settings: DetectionWebSettings) -> None:
 def run_detection(settings: DetectionWebSettings, payloads: list[tuple[str, bytes]]) -> None:
     st.session_state["detection-results"] = []
     st.session_state["detection-errors"] = []
-    paths = [settings.model_path]
+    paths: list[Path] = []
+    if settings.backend != "gemini":
+        paths.append(settings.model_path)
     if settings.secondary_model_path is not None:
         paths.append(settings.secondary_model_path)
     if settings.tertiary_model_path is not None:
