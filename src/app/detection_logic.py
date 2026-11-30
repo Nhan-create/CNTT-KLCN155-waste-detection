@@ -165,6 +165,11 @@ def build_detection_pipeline(base_detector, settings, classifier=None):
             max_detections=settings.max_detections,
             scoring_mode=settings.two_stage_scoring_mode,
             blend_weight=settings.two_stage_blend_weight,
+            background_reject_threshold=settings.two_stage_background_reject_threshold,
+            strong_background_reject_threshold=settings.two_stage_strong_background_reject_threshold,
+            background_override_threshold=settings.two_stage_background_override_threshold,
+            reject_when_background_top1=settings.two_stage_reject_when_background_top1,
+            background_damp_strength=settings.two_stage_background_damp_strength,
         )
     return PerClassThresholdDetector(
         detector,

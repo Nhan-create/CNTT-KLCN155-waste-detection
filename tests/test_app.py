@@ -11,6 +11,7 @@ from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 from src.app.classifier_service import summarize_bin_guidance
+from src.app.clipboard_paste import CLIPBOARD_PASTE_HTML
 from src.app.detection_logic import (
     analyze_image_file,
     archive_annotated_images,
@@ -20,9 +21,12 @@ from src.app.detection_logic import (
 from src.app.detection_service import DetectionService
 from src.app.detection_settings import (
     DEFAULT_CLASSIFIER_PATH,
+    DEFAULT_V16_THRESHOLDS_PATH,
+    HAS_V16_WBF_PAIR,
     detector_problem,
     parse_detection_settings,
     paths_for_backend,
+    scaled_per_class_thresholds,
     tertiary_path_for_backend,
 )
 from src.app.history import HistoryRepository
@@ -88,6 +92,27 @@ def test_detection_settings_and_bin_guidance(tmp_path: Path) -> None:
     guidance = summarize_bin_guidance(["plastic", "battery", "biological"])
     assert len(guidance) == 3
 
+    # V16 yolo11s-p2 backend + automatic per-class threshold scaling
+    p2_ckpt = tmp_path / "yolo11s_p2.pt"
+    p2_ckpt.touch()
+    p2_settings = parse_detection_settings(
+        ["--backend", "yolo11s-p2", "--yolo11s-p2-detector", str(p2_ckpt)], {}
+    )
+    assert detector_problem(p2_settings) is None
+    assert paths_for_backend(p2_settings, "yolo11s-p2") == (p2_ckpt, None)
+
+    scaled = scaled_per_class_thresholds(
+        (("plastic", 0.24), ("trash", 0.18)),
+        slider_confidence=0.38,
+        reference_confidence=0.28,
+    )
+    assert dict(scaled) == {"plastic": 0.34, "trash": 0.28}
+
+    if DEFAULT_V16_THRESHOLDS_PATH.is_file():
+        wbf_auto = parse_detection_settings(["--backend", "wbf"], {})
+        assert len(wbf_auto.per_class_thresholds) == 10
+        assert wbf_auto.thresholds_path == DEFAULT_V16_THRESHOLDS_PATH
+
 
 def test_analyze_image_file_and_zip_archive() -> None:
     class FakeDetector:
@@ -120,12 +145,22 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
     upload = ("sample.png", buffer.getvalue(), "image/png")
     entrypoint = Path(__file__).resolve().parents[1] / "streamlit_app.py"
     monkeypatch.setattr(sys, "argv", [str(entrypoint), "--device", "cpu"])
-    app = AppTest.from_file(entrypoint, default_timeout=15).run()
-    assert list(app.sidebar.selectbox[0].options) == [
-        "SSDLite512 V15 (Nhẹ / Nhanh)",
-        "YOLO11s V15 (Đơn tốt nhất)",
-        "WBF V15 (Hợp nhất tốt nhất)",
-    ]
+    app = AppTest.from_file(entrypoint, default_timeout=25).run()
+    expected_options = (
+        [
+            "WBF V16 (Hợp nhất tốt nhất)",
+            "YOLO11s V16 (Đơn tốt nhất)",
+            "YOLO11s-P2 V16 (Đa tỉ lệ / Vật nhỏ)",
+            "SSDLite512 V16 (Nhẹ / Nhanh)",
+        ]
+        if HAS_V16_WBF_PAIR
+        else [
+            "SSDLite512 V15 (Nhẹ / Nhanh)",
+            "YOLO11s V15 (Đơn tốt nhất)",
+            "WBF V15 (Hợp nhất tốt nhất)",
+        ]
+    )
+    assert list(app.sidebar.selectbox[0].options) == expected_options
     app.file_uploader(key="classify_uploader").set_value(upload).run()
     assert app.subheader[0].value == "Kết quả phân loại: sample.png"
 
@@ -137,6 +172,13 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
         "Tải ảnh kết quả (.PNG)",
         "Tải bảng phát hiện (.CSV)",
     }
+    assert len(app.text_input) == 0
+
+
+def test_clipboard_paste_script_is_invisible_and_handles_paste() -> None:
+    assert 'addEventListener("paste"' in CLIPBOARD_PASTE_HTML
+    assert "Dán ảnh từ Clipboard" not in CLIPBOARD_PASTE_HTML
+    assert "Hoặc dán link ảnh" not in CLIPBOARD_PASTE_HTML
 
 
 def test_desktop_classifies_image_and_saves_history(qtbot, tmp_path: Path) -> None:

@@ -9,8 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from src.app.classifier_service import MobileNetClassifier
+from src.app.clipboard_paste import CLIPBOARD_PASTE_HTML
 from src.app.detection_logic import (
     analyze_image_file,
     archive_annotated_images,
@@ -20,11 +22,15 @@ from src.app.detection_logic import (
 from src.app.detection_service import DetectionService
 from src.app.detection_settings import (
     DEFAULT_CLASSIFIER_PATH,
+    DEFAULT_V16_THRESHOLDS_PATH,
+    HAS_V16_WBF_PAIR,
     DetectionWebSettings,
     detector_input_threshold,
     detector_problem,
+    load_threshold_configuration,
     parse_detection_settings,
     paths_for_backend,
+    scaled_per_class_thresholds,
     tertiary_path_for_backend,
 )
 from src.app.streamlit_results import (
@@ -41,12 +47,13 @@ st.set_page_config(
 )
 st.markdown(ICON_FREE_CSS, unsafe_allow_html=True)
 
-WEB_DETECTION_BACKENDS = ("ssdlite", "yolo11s", "wbf")
+WEB_DETECTION_BACKENDS = ("wbf", "yolo11s", "yolo11s-p2", "ssdlite") if HAS_V16_WBF_PAIR else ("ssdlite", "yolo11s", "wbf")
 
 MODEL_NAMES = {
-    "ssdlite": "SSDLite512 V15 (Nhẹ / Nhanh)",
-    "yolo11s": "YOLO11s V15 (Đơn tốt nhất)",
-    "wbf": "WBF V15 (Hợp nhất tốt nhất)",
+    "wbf": "WBF V16 (Hợp nhất tốt nhất)" if HAS_V16_WBF_PAIR else "WBF V15 (Hợp nhất tốt nhất)",
+    "yolo11s": "YOLO11s V16 (Đơn tốt nhất)" if HAS_V16_WBF_PAIR else "YOLO11s V15 (Đơn tốt nhất)",
+    "yolo11s-p2": "YOLO11s-P2 V16 (Đa tỉ lệ / Vật nhỏ)",
+    "ssdlite": "SSDLite512 V16 (Nhẹ / Nhanh)" if HAS_V16_WBF_PAIR else "SSDLite512 V15 (Nhẹ / Nhanh)",
     "yolov8n": "YOLOv8n V11 (Nhanh / Thực địa)",
     "yolov8s": "YOLOv8s V11 (Dung lượng lớn)",
 }
@@ -120,16 +127,31 @@ def main() -> None:
         render_status(f"Cấu hình ứng dụng không hợp lệ. {error}", "error")
         st.stop()
 
+    explicit_backend = (
+        "--backend" in sys.argv[1:] or bool(os.environ.get("WASTE_DETECTOR_BACKEND"))
+    )
+    initial_backend = (
+        settings.backend if explicit_backend else ("wbf" if HAS_V16_WBF_PAIR else settings.backend)
+    )
+    explicit_two_stage = (
+        "--enable-two-stage" in sys.argv[1:] or bool(os.environ.get("WASTE_ENABLE_TWO_STAGE"))
+    )
+    initial_two_stage = (
+        settings.enable_two_stage
+        if explicit_two_stage
+        else (HAS_V16_WBF_PAIR and initial_backend == "wbf")
+    )
+
     with st.sidebar:
         sidebar_backends = (
             WEB_DETECTION_BACKENDS
-            if settings.backend in WEB_DETECTION_BACKENDS
-            else (*WEB_DETECTION_BACKENDS, settings.backend)
+            if initial_backend in WEB_DETECTION_BACKENDS
+            else (*WEB_DETECTION_BACKENDS, initial_backend)
         )
         backend = st.selectbox(
             "Mô hình phát hiện",
             sidebar_backends,
-            index=sidebar_backends.index(settings.backend),
+            index=sidebar_backends.index(initial_backend),
             format_func=MODEL_NAMES.__getitem__,
         )
         confidence = st.slider(
@@ -137,11 +159,27 @@ def main() -> None:
         )
         tiling = st.checkbox("Cắt ô ảnh (SAHI)", value=settings.enable_tiling)
         two_stage = st.checkbox(
-            "Phân loại lại khung bao (Two-Stage)", value=settings.enable_two_stage
+            "Phân loại lại khung bao (Two-Stage)", value=initial_two_stage
         )
 
     model_path, secondary_path = paths_for_backend(settings, backend)
     tertiary_path = tertiary_path_for_backend(settings, backend)
+    active_per_class = settings.per_class_thresholds
+    active_disabled = settings.disabled_classes
+    active_thr_path = settings.thresholds_path
+    if backend == "wbf" and not active_per_class and DEFAULT_V16_THRESHOLDS_PATH.is_file():
+        active_per_class, active_disabled = load_threshold_configuration(DEFAULT_V16_THRESHOLDS_PATH)
+        active_thr_path = DEFAULT_V16_THRESHOLDS_PATH
+    elif backend != "wbf" and active_thr_path == DEFAULT_V16_THRESHOLDS_PATH:
+        active_per_class, active_disabled, active_thr_path = (), (), None
+
+    if active_per_class:
+        active_per_class = scaled_per_class_thresholds(
+            active_per_class,
+            slider_confidence=confidence,
+            reference_confidence=settings.confidence_threshold,
+        )
+
     settings = replace(
         settings,
         backend=backend,
@@ -149,9 +187,13 @@ def main() -> None:
         secondary_model_path=secondary_path,
         tertiary_model_path=tertiary_path,
         confidence_threshold=confidence,
+        per_class_thresholds=active_per_class,
+        disabled_classes=active_disabled,
+        thresholds_path=active_thr_path,
         enable_tiling=tiling,
         enable_two_stage=two_stage,
     )
+    components.html(CLIPBOARD_PASTE_HTML, height=0)
     tab_classify, tab_detect = st.tabs(["Phân loại đơn vật thể", "Phát hiện đa vật thể"])
     with tab_classify:
         classify_image(settings)
