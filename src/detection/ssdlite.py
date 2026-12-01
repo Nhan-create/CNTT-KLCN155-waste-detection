@@ -219,6 +219,27 @@ class SSDLiteWasteDetector:
     def is_loaded(self) -> bool:
         return self._model is not None
 
+    def with_thresholds(
+        self,
+        *,
+        confidence_threshold: float,
+        iou_threshold: float | None = None,
+        max_detections: int | None = None,
+    ) -> SSDLiteWasteDetector:
+        """Create a lightweight detector view sharing the loaded weights without reloading from disk."""
+        clone = SSDLiteWasteDetector(
+            self.model_path,
+            device=self.device,
+            confidence_threshold=confidence_threshold,
+            iou_threshold=self.iou_threshold if iou_threshold is None else iou_threshold,
+            image_size=self._requested_image_size,
+            max_detections=self.max_detections if max_detections is None else max_detections,
+        )
+        clone.image_size = self.image_size
+        clone._model = self._model
+        clone._device = self._device
+        return clone
+
     def _ensure_loaded(self) -> Any:
         if self._model is not None:
             return self._model
@@ -276,6 +297,13 @@ class SSDLiteWasteDetector:
         from torchvision.transforms.functional import pil_to_tensor
 
         model = self._ensure_loaded()
+        model.score_thresh = self.confidence_threshold
+        model.nms_thresh = (
+            min(self.iou_threshold, 0.45)
+            if self.confidence_threshold >= 0.15
+            else self.iou_threshold
+        )
+        model.detections_per_img = self.max_detections
         prepared = ImageOps.exif_transpose(image).convert("RGB")
         width, height = prepared.size
         tensor = pil_to_tensor(prepared).to(self._device, dtype=torch.float32) / 255.0

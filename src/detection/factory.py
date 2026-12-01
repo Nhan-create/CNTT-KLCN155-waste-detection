@@ -38,6 +38,45 @@ def _build_wbf_component(model_path: Path | str, *, image_size: int | None, opti
     return WasteDetector(model_path, image_size=image_size, **options)
 
 
+def wrap_with_gemini(
+    backend: str,
+    local_detector,
+    *,
+    confidence_threshold: float = 0.28,
+    max_detections: int = 100,
+    offline_classifier=None,
+):
+    """Wrap an already-loaded local detector with Gemini class-only re-classification or WBF hybrid."""
+    from src.detection.gemini_detector import (
+        GeminiBoxClassifierDetector,
+        GeminiHybridDetector,
+        GeminiWasteDetector,
+    )
+
+    if backend in ("gemini_ssdlite", "gemini_yolov8n"):
+        return GeminiBoxClassifierDetector(
+            local_detector,
+            offline_classifier=offline_classifier,
+        )
+    if backend == "gemini_hybrid":
+        gemini_det = GeminiWasteDetector(
+            confidence_threshold=min(0.20, confidence_threshold),
+            max_detections=max_detections,
+        )
+        return GeminiHybridDetector(
+            local_detector,
+            gemini_det,
+            fusion_strategy="semantic",
+            local_coord_weight=0.45,
+            unmatched_local_min_conf=0.58,
+            unmatched_local_scale=0.88,
+            output_threshold=confidence_threshold,
+            max_detections=max_detections,
+            offline_classifier=offline_classifier,
+        )
+    raise ValueError(f"Unsupported Gemini hybrid backend: {backend}")
+
+
 def create_detector(
     backend: str, model_path: Path | str, *, secondary_model_path: Path | str | None = None,
     tertiary_model_path: Path | str | None = None,
@@ -70,46 +109,24 @@ def create_detector(
             max_detections=max_detections,
         )
     if backend == "gemini_ssdlite":
-        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
-
         local_ssd = SSDLiteWasteDetector(model_path, image_size=image_size, **options)
-        gemini_det = GeminiWasteDetector(
-            confidence_threshold=min(0.20, confidence_threshold),
-            max_detections=max_detections,
-        )
-        return GeminiHybridDetector(
+        return wrap_with_gemini(
+            "gemini_ssdlite",
             local_ssd,
-            gemini_det,
-            fusion_strategy="semantic",
-            local_coord_weight=0.15,
-            unmatched_local_min_conf=0.78,
-            unmatched_local_scale=0.78,
-            output_threshold=confidence_threshold,
+            confidence_threshold=confidence_threshold,
             max_detections=max_detections,
         )
     if backend == "gemini_yolov8n":
-        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
-
         local_yolo = WasteDetector(
             model_path, image_size=image_size, expected_backend="yolov8n", **options
         )
-        gemini_det = GeminiWasteDetector(
-            confidence_threshold=min(0.20, confidence_threshold),
-            max_detections=max_detections,
-        )
-        return GeminiHybridDetector(
+        return wrap_with_gemini(
+            "gemini_yolov8n",
             local_yolo,
-            gemini_det,
-            fusion_strategy="semantic",
-            local_coord_weight=0.45,
-            unmatched_local_min_conf=0.60,
-            unmatched_local_scale=0.85,
-            output_threshold=confidence_threshold,
+            confidence_threshold=confidence_threshold,
             max_detections=max_detections,
         )
     if backend == "gemini_hybrid":
-        from src.detection.gemini_detector import GeminiHybridDetector, GeminiWasteDetector
-
         local_wbf = create_detector(
             "wbf",
             model_path,
@@ -129,14 +146,10 @@ def create_detector(
             fusion_agree_bonus=fusion_agree_bonus,
             fusion_coord_weights=fusion_coord_weights,
         )
-        gemini_det = GeminiWasteDetector(
-            confidence_threshold=max(0.20, confidence_threshold),
-            max_detections=max_detections,
-        )
-        return GeminiHybridDetector(
+        return wrap_with_gemini(
+            "gemini_hybrid",
             local_wbf,
-            gemini_det,
-            output_threshold=confidence_threshold,
+            confidence_threshold=confidence_threshold,
             max_detections=max_detections,
         )
     if backend != "wbf":

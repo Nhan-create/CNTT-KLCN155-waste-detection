@@ -22,6 +22,8 @@ DEFAULT_SSDLITE_V9_SA_PATH = (
 )
 DEFAULT_SSDLITE_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt"
 DEFAULT_SSDLITE_V2_PATH = ARTIFACTS / "detection_v2/E2_ssdlite320_10cls/weights/best.pt"
+DEFAULT_YOLO_V16_WIDE_PATH = ARTIFACTS / "v16_recovery/yolov8n_v16_wide_s2/weights/best.pt"
+DEFAULT_YOLO_V16_S1_PATH = ARTIFACTS / "v16_recovery/yolov8n_v16_wide_s1/weights/best.pt"
 DEFAULT_YOLO_V11_PATH = ARTIFACTS / "v11_upgrade/yolov8n_v11_sharp/weights/best.pt"
 DEFAULT_YOLO_V10_PATH = ARTIFACTS / "v10_upgrade/yolov8n_v10/weights/best.pt"
 DEFAULT_YOLO_V4_PATH = ARTIFACTS / "detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt"
@@ -39,6 +41,7 @@ DEFAULT_YOLO11S_V14_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v14_s2/weights/best_
 DEFAULT_YOLO11S_V13_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v13/weights/best.pt"
 DEFAULT_YOLO11S_V12_PATH = ARTIFACTS / "v11_upgrade/yolo11s_v12/weights/best.pt"
 DEFAULT_YOLO11M_V15_PATH = ARTIFACTS / "v11_upgrade/yolo11m_v15/weights/best.pt"
+DEFAULT_CLASSIFIER_V17_PATH = ARTIFACTS / "v17_classifier/efficientnetv2_s_v17/best_model.pt"
 DEFAULT_CLASSIFIER_V16_PATH = ARTIFACTS / "v16_recovery/mobilenetv3_v16/best_model.pt"
 DEFAULT_CLASSIFIER_V11_PATH = ARTIFACTS / "v11_upgrade/mobilenetv3_v11/best_model.pt"
 DEFAULT_CLASSIFIER_V9_PATH = (
@@ -81,6 +84,8 @@ DEFAULT_WBF_SSDLITE_PATH = _first_existing(
     DEFAULT_SSDLITE_V2_PATH,
 )
 DEFAULT_YOLO_PATH = _first_existing(
+    DEFAULT_YOLO_V16_WIDE_PATH,
+    DEFAULT_YOLO_V16_S1_PATH,
     DEFAULT_YOLO_V11_PATH,
     DEFAULT_YOLO_V10_PATH,
     DEFAULT_YOLO_V4_PATH,
@@ -128,6 +133,7 @@ DEFAULT_WBF_TERTIARY_PATH = (
     DEFAULT_YOLO11S_P2_V16_WIDE_PATH if HAS_V16_WIDE_TRIO else None
 )
 DEFAULT_CLASSIFIER_PATH = _first_existing(
+    DEFAULT_CLASSIFIER_V17_PATH,
     DEFAULT_CLASSIFIER_V16_PATH,
     DEFAULT_CLASSIFIER_V11_PATH,
     DEFAULT_CLASSIFIER_V9_PATH,
@@ -455,18 +461,17 @@ def parse_detection_settings(
 
 
 def detector_problem(settings: DetectionWebSettings) -> str | None:
-    if settings.backend in GEMINI_BACKENDS:
+    if settings.backend == "gemini":
         from src.detection.gemini_detector import load_gemini_api_key
 
         if not load_gemini_api_key():
             return (
                 "Chưa cấu hình GEMINI_API_KEY (trong biến môi trường hoặc tệp .env.local / .env) "
-                "cho chế độ tích hợp Gemini API."
+                "cho chế độ Gemini VLM độc lập."
             )
-        if settings.backend == "gemini":
-            if settings.enable_two_stage and not settings.classifier_path.is_file():
-                return f"Không tìm thấy trọng số MobileNetV3 tại {settings.classifier_path}"
-            return None
+        if settings.enable_two_stage and not settings.classifier_path.is_file():
+            return f"Không tìm thấy trọng số MobileNetV3 tại {settings.classifier_path}"
+        return None
     if not settings.model_path.is_file():
         return f"Không tìm thấy trọng số phát hiện tại {settings.model_path}"
     if settings.backend in ("wbf", "gemini_hybrid") and (

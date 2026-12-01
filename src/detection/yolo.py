@@ -163,6 +163,30 @@ class WasteDetector:
     def is_loaded(self) -> bool:
         return self._model is not None
 
+    def with_thresholds(
+        self,
+        *,
+        confidence_threshold: float,
+        iou_threshold: float | None = None,
+        max_detections: int | None = None,
+    ) -> WasteDetector:
+        """Create a lightweight detector view sharing the loaded YOLO weights without reloading."""
+        clone = WasteDetector(
+            self.model_path,
+            device=self.device,
+            confidence_threshold=confidence_threshold,
+            iou_threshold=self.iou_threshold if iou_threshold is None else iou_threshold,
+            image_size=self.image_size,
+            max_detections=self.max_detections if max_detections is None else max_detections,
+            expected_backend=self.expected_backend,
+            cross_class_iou_threshold=self.cross_class_iou_threshold,
+            model_factory=self._model_factory,
+        )
+        clone._model = self._model
+        clone.train_image_size = self.train_image_size
+        clone.loaded_backend = self.loaded_backend
+        return clone
+
     def _ensure_loaded(self) -> Any:
         if self._model is not None:
             return self._model
