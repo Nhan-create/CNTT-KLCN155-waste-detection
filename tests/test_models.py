@@ -290,3 +290,34 @@ def test_mobilenetv3_11class_background_and_temperature(tmp_path: Path) -> None:
     )
     with pytest.raises(CheckpointCompatibilityError):
         save_checkpoint(tmp_path / "bad_11cls.pt", bad_meta, model.state_dict())
+
+
+def test_efficientnet_v2_s_11class_roundtrips_checkpoint_and_classifier(tmp_path: Path) -> None:
+    from src.app.classifier_service import MobileNetClassifier
+    from src.detection.checkpoint import CLASS_NAMES_WITH_BACKGROUND
+
+    model = build_model("efficientnet_v2_s", num_classes=11, pretrained=False)
+    x = torch.zeros((2, 3, 256, 256))
+    with torch.inference_mode():
+        logits = model(x)
+    assert logits.shape == (2, 11)
+
+    ckpt_path = tmp_path / "effnetv2s_11cls.pt"
+    meta = CheckpointMetadata(
+        format_version=1,
+        model_name="efficientnet_v2_s",
+        num_classes=11,
+        class_names=CLASS_NAMES_WITH_BACKGROUND,
+        input_size=256,
+        normalization={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+        epoch=12,
+        metrics={"val_macro_f1": 0.85},
+        dataset_fingerprint="v17_test",
+        training_config={"temperature": 1.15},
+    )
+    save_checkpoint(ckpt_path, meta, model.state_dict())
+    clf = MobileNetClassifier(ckpt_path, device="cpu", prefer_onnx=False)
+    assert clf.has_background_class is True
+    assert clf.temperature == pytest.approx(1.15)
+    out = clf.classify_pil(Image.new("RGB", (96, 96), (90, 140, 90)))
+    assert out.class_id in DETECTION_CLASS_NAMES

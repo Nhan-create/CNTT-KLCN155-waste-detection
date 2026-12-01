@@ -10,7 +10,12 @@ import torch
 from torch import nn
 
 from src.data.schema import CLASS_NAMES
-from src.detection.mobilenetv3 import MODEL_ID, build_model
+from src.detection.mobilenetv3 import (
+    CLASSIFIER_HEAD_KEYS,
+    MODEL_ID,
+    SUPPORTED_MODEL_IDS,
+    build_model,
+)
 
 FORMAT_VERSION = 1
 BACKGROUND_CLASS_NAME = "background_not_waste"
@@ -78,9 +83,9 @@ def _validate_metadata(
             f"Unsupported format_version {metadata.format_version}; "
             f"expected {FORMAT_VERSION}"
         )
-    if metadata.model_name != MODEL_ID:
+    if metadata.model_name not in SUPPORTED_MODEL_IDS:
         raise CheckpointCompatibilityError(
-            f"Unsupported model_name {metadata.model_name!r}; expected {MODEL_ID!r}"
+            f"Unsupported model_name {metadata.model_name!r}; expected one of {SUPPORTED_MODEL_IDS}"
         )
     if metadata.num_classes != len(metadata.class_names):
         raise CheckpointCompatibilityError(
@@ -111,12 +116,16 @@ def _validate_metadata(
 def _validate_model_state(
     model_state: Mapping[str, object],
     num_classes: int,
+    model_name: str = MODEL_ID,
 ) -> None:
-    weight = model_state.get("classifier.3.weight")
-    bias = model_state.get("classifier.3.bias")
+    weight_key, bias_key = CLASSIFIER_HEAD_KEYS.get(
+        model_name, ("classifier.3.weight", "classifier.3.bias")
+    )
+    weight = model_state.get(weight_key)
+    bias = model_state.get(bias_key)
     if not isinstance(weight, torch.Tensor) or not isinstance(bias, torch.Tensor):
         raise CheckpointCompatibilityError(
-            "Checkpoint classifier.3 weight and bias tensors are required"
+            f"Checkpoint {weight_key} and {bias_key} tensors are required"
         )
     if weight.ndim != 2 or bias.ndim != 1:
         raise CheckpointCompatibilityError("Checkpoint classifier tensor rank is invalid")
@@ -158,7 +167,7 @@ def _validated_checkpoint(
             training_config={"split_version": str(envelope.get("split_version", "v2"))},
         )
         _validate_metadata(metadata, expected_classes)
-        _validate_model_state(model_state_values, metadata.num_classes)
+        _validate_model_state(model_state_values, metadata.num_classes, metadata.model_name)
         return LoadedCheckpoint(
             metadata=metadata,
             model_state={str(name): tensor for name, tensor in model_state_values.items()},
@@ -180,7 +189,7 @@ def _validated_checkpoint(
         raise CheckpointCompatibilityError("Checkpoint resume_state must be a mapping or null")
     metadata = _metadata_from_mapping(metadata_values)
     _validate_metadata(metadata, expected_classes)
-    _validate_model_state(model_state_values, metadata.num_classes)
+    _validate_model_state(model_state_values, metadata.num_classes, metadata.model_name)
     model_state = {
         str(name): tensor for name, tensor in model_state_values.items()
     }

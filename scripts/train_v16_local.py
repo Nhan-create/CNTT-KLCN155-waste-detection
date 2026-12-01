@@ -107,6 +107,8 @@ def resolve_default_batch(arch: str, imgsz: int, requested: int) -> int:
         return 2
     if arch in ("yolo11m", "yolo11s-p2"):
         return 4
+    if arch == "yolov8n":
+        return 8 if imgsz >= 768 else 16
     if imgsz >= 800:
         return 4
     return 8
@@ -129,13 +131,24 @@ def build_model_loader(arch: str, weights_path: Path | None):
         model = YOLO(str(p2_yaml)).load(str(coco_pt if coco_pt.is_file() else "yolo11s.pt"))
         return model, "yolo11s-p2"
     default_pt = REPO / f"{arch}.pt"
-    src = weights_path or (default_pt if default_pt.is_file() else (weights_dir / f"{arch}.pt"))
+    if weights_path is not None:
+        src = weights_path
+    elif default_pt.is_file():
+        src = default_pt
+    elif (weights_dir / f"{arch}.pt").is_file():
+        src = weights_dir / f"{arch}.pt"
+    else:
+        src = f"{arch}.pt"
     return YOLO(str(src)), arch
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fast RTX 2050 4GB V16 detector trainer.")
-    parser.add_argument("--arch", choices=("yolo11s", "yolo11m", "yolo11s-p2", "rtdetr-l"), required=True)
+    parser.add_argument(
+        "--arch",
+        choices=("yolov8n", "yolo11s", "yolo11m", "yolo11s-p2", "rtdetr-l"),
+        required=True,
+    )
     parser.add_argument("--data-yaml", type=Path, default=V16_DATA_YAML)
     parser.add_argument("--weights", type=Path, default=None, help="Optional Stage-1 checkpoint for Stage-2 fine-tune")
     parser.add_argument("--run-name", type=str, default="")

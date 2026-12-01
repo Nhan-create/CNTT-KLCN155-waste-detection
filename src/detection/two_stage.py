@@ -76,6 +76,54 @@ class MobileNetBatchAdapter:
         return probs.tolist()
 
 
+class EnsembleBatchClassifier:
+    """Weighted ensemble over multiple local 10/11-class batch classifiers in canonical 10-class space."""
+
+    def __init__(self, weighted_classifiers: Sequence[tuple[BatchClassifier, float]]) -> None:
+        members: list[tuple[BatchClassifier, float, list[tuple[int, int]]]] = []
+        total_w = 0.0
+        for clf, weight in weighted_classifiers:
+            w = float(weight)
+            if w <= 0.0:
+                continue
+            names = [str(n).strip().lower() for n in getattr(clf, "class_names", ())]
+            slots = [
+                (col_idx, DETECTION_CLASS_NAMES.index(name))
+                for col_idx, name in enumerate(names)
+                if name in DETECTION_CLASS_NAMES
+            ]
+            if slots:
+                members.append((clf, w, slots))
+                total_w += w
+        if not members or total_w <= 0.0:
+            raise ValueError("EnsembleBatchClassifier requires at least one valid weighted classifier")
+        self._members = tuple((clf, w / total_w, slots) for clf, w, slots in members)
+        self.class_names = tuple(DETECTION_CLASS_NAMES)
+
+    def predict_proba(self, images: Sequence[Image.Image]) -> list[list[float]]:
+        if not images:
+            return []
+        n = len(images)
+        num_c = len(DETECTION_CLASS_NAMES)
+        accum = [[0.0] * num_c for _ in range(n)]
+        for clf, norm_w, slots in self._members:
+            rows = clf.predict_proba(images)
+            for row_idx, row in enumerate(rows):
+                vec = [0.0] * num_c
+                wsum = 0.0
+                for col_idx, canon_idx in slots:
+                    if col_idx < len(row):
+                        val = max(0.0, float(row[col_idx]))
+                        vec[canon_idx] = val
+                        wsum += val
+                if wsum > 1e-6:
+                    scale = norm_w / wsum
+                    out_row = accum[row_idx]
+                    for c_i in range(num_c):
+                        out_row[c_i] += vec[c_i] * scale
+        return accum
+
+
 @dataclass(frozen=True)
 class RefinedDetection:
     detection: Detection
