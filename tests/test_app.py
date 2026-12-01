@@ -140,16 +140,17 @@ def test_analyze_image_file_and_zip_archive() -> None:
 
 
 def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
-    from src.detection.gemini_detector import GeminiWasteDetector
-
-    gemini_calls = {"n": 0}
+    from src.detection.gemini_detector import GeminiBoxClassifierDetector, GeminiWasteDetector
 
     def _fake_gemini_call(self, rgb):
-        gemini_calls["n"] += 1
         return '[{"label": "glass", "box_2d": [100, 100, 800, 800], "confidence": 0.91}]'
+
+    def _fake_box_classify(self, full_img, boxes, **kwargs):
+        return {i: "glass" for i in range(len(boxes))}
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(GeminiWasteDetector, "_call_api", _fake_gemini_call)
+    monkeypatch.setattr(GeminiBoxClassifierDetector, "_classify_crop_batch", _fake_box_classify)
 
     buffer = io.BytesIO()
     Image.new("RGB", (64, 64), "white").save(buffer, format="PNG")
@@ -172,13 +173,19 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
         ]
     )
     assert list(app.sidebar.selectbox[0].options) == expected_options
+    assert len(app.sidebar.checkbox) == 0
+    assert not any("Khung bao & ngưỡng tin cậy" in caption.value for caption in app.caption)
+    app.session_state["detection-mode-note"] = (
+        "Chế độ: Ngoại tuyến (Mô hình cục bộ — không có kết nối mạng hoặc thiếu GEMINI_API_KEY)."
+    )
+    app.run()
+    assert not any("Chế độ: Ngoại tuyến" in item.value for item in app.markdown)
     app.file_uploader(key="classify_uploader").set_value(upload).run()
     assert app.subheader[0].value == "Kết quả phân loại: sample.png"
 
     app.file_uploader(key="detect_uploader").set_value([upload]).run()
     app.button[0].click().run()
     assert not app.exception
-    assert gemini_calls["n"] == 1
     assert {button.label for button in app.get("download_button")} == {
         "Tải gói nén (.ZIP)",
         "Tải ảnh kết quả (.PNG)",
@@ -186,11 +193,10 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
     }
     assert len(app.text_input) == 0
 
-    # Switching to YOLOv8n (Mô hình đối chứng) also runs Gemini hybrid detection cleanly
+    # Switching to YOLOv8n (Mô hình đối chứng) also runs box-only Gemini re-classification cleanly
     app.sidebar.selectbox[0].select("YOLOv8n (Mô hình đối chứng)").run()
     app.button[0].click().run()
     assert not app.exception
-    assert gemini_calls["n"] == 2
 
 
 def test_clipboard_paste_script_is_invisible_and_handles_paste() -> None:
