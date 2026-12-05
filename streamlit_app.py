@@ -69,11 +69,7 @@ MODEL_NAMES = {
 }
 
 CLASSIFIER_MODEL_NAMES = {
-    "mobilenet": (
-        "EfficientNetV2-S (V17)"
-        if DEFAULT_CLASSIFIER_V17_PATH.is_file()
-        else "MobileNetV3-Large"
-    ),
+    "mobilenet": "MobileNetV3-Large",
 }
 
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "bmp"]

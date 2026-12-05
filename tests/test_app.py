@@ -173,6 +173,7 @@ def test_streamlit_uploads_and_download_buttons(monkeypatch) -> None:
         ]
     )
     assert list(app.sidebar.selectbox[0].options) == expected_options
+    assert list(app.selectbox(key="classify_backend").options) == ["MobileNetV3-Large"]
     assert len(app.sidebar.checkbox) == 0
     assert not any("Khung bao & ngưỡng tin cậy" in caption.value for caption in app.caption)
     app.session_state["detection-mode-note"] = (
