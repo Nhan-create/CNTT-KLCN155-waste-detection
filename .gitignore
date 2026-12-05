@@ -48,7 +48,7 @@ env/
 ~$*
 /Ultralytics/
 
-# Chỉ đưa năm checkpoint của ứng dụng vào Git
+# Chỉ đưa các checkpoint chính của ứng dụng vào Git
 /artifacts/**
 !/artifacts/**/
 *.pt
@@ -59,6 +59,13 @@ mobileclip_*.ts
 !/artifacts/detection_v2/E2_ssdlite320_10cls/weights/best.pt
 !/artifacts/detection_v4_expanded/E4_yolov8n_10cls/weights/best.pt
 !/artifacts/detection_v4_expanded/E4_ssdlite320_10cls/weights/best.pt
+!/artifacts/v17_classifier/efficientnetv2_s_v17/best_model.pt
+!/artifacts/v16_recovery/mobilenetv3_v16/best_model.pt
+!/artifacts/v16_recovery/ssdlite512_v16/weights/best.pt
+!/artifacts/v16_recovery/yolov8n_v16_wide_s2/weights/best.pt
+!/artifacts/v16_recovery/yolo11s_v16_wide_s2/weights/best.pt
+!/artifacts/v16_recovery/yolo11s_v16_s2/weights/best.pt
+!/artifacts/v16_recovery/yolo11s_p2_v16_wide_640/weights/best.pt
 *.sqlite3*
 *.zip
 *.tar
